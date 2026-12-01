@@ -1,0 +1,89 @@
+#!/bin/sh
+# Pre-commit check for this public repository. Plain POSIX shell, no dependencies.
+#
+# Scans the staged changes (added lines and file names) and blocks the commit
+# if it finds:
+#   - an entry from private/denylist.txt (case-insensitive substring match;
+#     blank lines and lines starting with # are ignored)
+#   - a private IPv4 address or a MAC address
+#   - private-key material: PEM blocks and WireGuard key lines
+#   - an email address other than a GitHub noreply address or the author
+#     email Git will use for this commit
+# Binary files are not scanned; .gitignore keeps media and databases out.
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+#
+# The patterns are written so that this file does not match itself.
+
+set -u
+
+root=$(git rev-parse --show-toplevel) || exit 1
+denylist="$root/private/denylist.txt"
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+ipv4='(^|[^0-9.])(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
+mac='(^|[^0-9A-Fa-f:-])([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}([^0-9A-Fa-f:-]|$)'
+key='-{5}BEGIN [A-Z0-9 ]*-{5}|(Private|Preshared)Key[[:space:]]*='
+email='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+
+# The author email for this commit, honouring config and environment overrides.
+author_email=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')
+
+# Load the denylist. Fail closed: no denylist, or an empty one, blocks the commit.
+if [ ! -f "$denylist" ]; then
+    echo "pre-commit: private/denylist.txt is missing. Create it before committing." >&2
+    exit 1
+fi
+tr -d '\r' < "$denylist" |
+    sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' |
+    grep -v -e '^$' -e '^#' > "$tmp/deny"
+if [ ! -s "$tmp/deny" ]; then
+    echo "pre-commit: private/denylist.txt has no entries. Fill it in before committing." >&2
+    exit 1
+fi
+
+# report LABEL: reads line numbers of $tmp/text on stdin, records "LABEL  file:line".
+report() {
+    while IFS= read -r i; do
+        n=$(sed -n "${i}p" "$tmp/where")
+        if [ "$n" = name ]; then loc="$file (file name)"; else loc="$file:$n"; fi
+        printf '  %-22s %s\n' "$1" "$loc"
+    done >> "$tmp/findings"
+}
+
+git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR > "$tmp/files"
+
+while IFS= read -r file; do
+    # $tmp/text holds what is scanned; $tmp/where holds the matching location.
+    # Line 1 is the file name, the rest are the added lines.
+    printf '%s\n' "$file" > "$tmp/text"
+    echo name > "$tmp/where"
+    git diff --cached --no-color --no-ext-diff --no-textconv -U0 -- "$file" |
+        awk -v text="$tmp/text" -v where="$tmp/where" '
+            /^@@/ { split($3, a, ","); n = substr(a[1], 2) + 0; next }
+            n && /^\+/ { print substr($0, 2) >> text; print n >> where; n++ }'
+
+    grep -n -i -F -f "$tmp/deny" "$tmp/text" | cut -d: -f1 | report "denylist entry"
+    grep -n -E -e "$ipv4" "$tmp/text" | cut -d: -f1 | report "private IPv4 address"
+    grep -n -E -e "$mac" "$tmp/text" | cut -d: -f1 | report "MAC address"
+    grep -n -i -E -e "$key" "$tmp/text" | cut -d: -f1 | report "private key material"
+    grep -n -o -E -e "$email" "$tmp/text" |
+        awk -F: -v me="$author_email" '{
+            addr = tolower($2)
+            if (addr == tolower(me)) next
+            if (addr ~ /[.+_a-z0-9-]@users\.noreply\.github\.com$/) next
+            if (addr ~ /^noreply@github\.com$/) next
+            print $1
+        }' | uniq | report "email address"
+done < "$tmp/files"
+
+if [ -s "$tmp/findings" ]; then
+    echo "pre-commit: commit blocked. This repository is public, and the staged changes contain:" >&2
+    cat "$tmp/findings" >&2
+    echo "Replace them with placeholders such as <CAMERA_HOST> (use 192.0.2.x for example addresses), then stage again." >&2
+    exit 1
+fi
+exit 0

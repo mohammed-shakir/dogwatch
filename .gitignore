@@ -1,0 +1,135 @@
+# This repository is public. Anything sensitive stays out of it.
+# Real configuration and private notes live in private/. The repository holds
+# templates only, named *.example (re-included at the end of this file).
+
+# Private working files: full blueprint, denylist, baselines, real configuration
+private/
+
+# Environment files and secrets
+.env
+.env.*
+*.env
+secrets/
+
+# Keys, certificates, and credential stores
+*.key
+*.pem
+*.crt
+*.cer
+*.der
+*.csr
+*.p12
+*.pfx
+*.jks
+*.kdbx
+*.pub
+id_rsa*
+id_ecdsa*
+id_ed25519*
+.htpasswd
+*.passwd
+passwd
+
+# WireGuard configs. Client configs can have any name, so every *.conf is
+# ignored; config templates are tracked as *.conf.example.
+*.conf
+
+# Real configuration for the stack (templates are tracked as *.example)
+Caddyfile
+config.yml
+config.yaml
+compose.yml
+compose.yaml
+docker-compose.yml
+docker-compose.yaml
+
+# Data, logs, and databases
+*.csv
+*.log
+logs/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*-journal
+*-wal
+*-shm
+
+# Backups and archives
+*.bak
+*.backup
+*.tar
+*.tar.*
+*.tgz
+*.zip
+*.7z
+
+# Network captures and scan output
+*.pcap
+*.pcapng
+*.nmap
+*.gnmap
+
+# Camera media: video, images, and audio (either case)
+*.[mM][pP]4
+*.[mM][kK][vV]
+*.[mM][oO][vV]
+*.[aA][vV][iI]
+*.[wW][eE][bB][mM]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[wW][eE][bB][pP]
+*.[wW][aA][vV]
+*.[mM][pP]3
+*.[aA][aA][cC]
+*.[mM]4[aA]
+
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.prof
+coverage.*
+go.work
+go.work.sum
+bin/
+dist/
+
+# Docker
+compose.override.yml
+compose.override.yaml
+docker-compose.override.yml
+docker-compose.override.yaml
+
+# OS
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.directory
+.Trash-*
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.#*
+\#*\#
+*.sublime-project
+*.sublime-workspace
+
+# Claude Code local files
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Templates stay tracked. (Git cannot re-include a file inside an ignored
+# directory, so nothing under private/ or secrets/ comes back.)
+!*.example
