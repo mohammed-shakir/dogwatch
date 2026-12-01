@@ -152,7 +152,7 @@ Nothing in the hub is specific to the Tapo C100. Any camera that passes the acce
 ### Protecting existing services
 
 - Every container has CPU and memory caps. Frigate starts at 3 of 4 cores and 1.8 GB.
-- Nothing binds to the ports Pi-hole uses. Only the app's HTTPS port is open on the LAN and VPN.
+- Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, chosen at stage 4. Only that port is open on the LAN and VPN.
 - Container logs have size limits, so they cannot fill the card.
 - Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras off.
 
@@ -192,7 +192,7 @@ Masks are kept to a minimum, for example an object mask and a motion mask over a
 One camera in the living room has to prove every risky assumption before the full build starts.
 
 1. **Baselines:** record baselines and an inventory of the Pi (DNS response time, memory, CPU, temperature, open ports, firewall rules, VPN), and run the camera acceptance test.
-2. **Foundation:** install Docker, create the encrypted container and unlock procedure, and reboot. Do this when a short DNS outage at home is acceptable.
+2. **Foundation:** install Docker, enable the kernel's memory cgroup controller so container memory caps take effect, create the encrypted container and unlock procedure, and reboot. If the Frigate image needs the 4K-page kernel, switch to it in the same reboot. Do this when a short DNS outage at home is acceptable.
 3. **Frigate alone:** run one camera with dog and bark detection and clips with pre-roll, viewed over an SSH tunnel. Then feed the stream in three times to simulate three cameras.
 4. **Front door:** set up the subdomain, certificate, Caddy, local DNS name, and automatic VPN on both phones.
 5. **Hub slice:** build login, live view, the on/off toggle, bark alerts with snapshot and clip, health and restart notices, three activity states, and message recording.
