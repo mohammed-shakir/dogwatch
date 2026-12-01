@@ -1,6 +1,6 @@
-# hub
+# Hub
 
-The project's Go service. Added from M0 stage 5 onward.
+The project's Go service.
 
 - Go 1.27, standard library first. Approved modules: `modernc.org/sqlite`,
   `eclipse/paho.mqtt.golang`, `SherClockHolmes/webpush-go`, and

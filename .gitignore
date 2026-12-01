@@ -1,8 +1,4 @@
-# This repository is public. Anything sensitive stays out of it.
-# Real configuration and private notes live in private/. The repository holds
-# templates only, named *.example (re-included at the end of this file).
-
-# Private working files: full blueprint, denylist, baselines, real configuration
+# Private working files
 private/
 
 # Environment files and secrets
