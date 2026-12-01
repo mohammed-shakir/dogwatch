@@ -127,7 +127,7 @@ Constraints to keep in mind:
 ## Layout
 
 - docs/: the public blueprint
-- scripts/: helper scripts (none yet)
+- scripts/: helper scripts
 - deploy/: configuration templates, *.example only (later)
 - hub/: the Go service (later)
 - .githooks/: the pre-commit check
