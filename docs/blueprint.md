@@ -203,7 +203,7 @@ The camera acceptance test is: set up with a throwaway account, update firmware,
 
 | Area | Pass when |
 | --- | --- |
-| Existing services | No failed DNS lookups. 95th-percentile DNS response within 10 ms of baseline. VPN, SSH, VNC, and printing unaffected. |
+| Existing services | No failed DNS lookups. Cached lookups within 10 ms of baseline at the 95th percentile, and uncached lookups within 10 ms of baseline at the median, because their slowest answers mostly reflect internet latency. VPN, SSH, VNC, and printing unaffected. |
 | Pi resources, three feeds | Below 75 °C. At least 500 MB memory available. No throttling, out-of-memory kills, or skipped detection frames. |
 | Camera offline operation | With internet blocked throughout, the stream returns unaided after a camera power cut, a router Wi-Fi restart, a Pi reboot with unlock, and 10 Frigate restarts. |
 | Live view | Opens within 5 s on both phones, at home and on mobile data. Under 3 s delay, with sound, for 10 minutes without stalling. |
