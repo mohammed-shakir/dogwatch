@@ -14,13 +14,13 @@ The design, requirements, and acceptance criteria are in
 
 ## Layout
 
-| Folder                   | Contents                   |
-| ------------------------ | -------------------------- |
-| [docs/](docs/)           | Public blueprint           |
-| [scripts/](scripts/)     | Helper scripts             |
-| [deploy/](deploy/)       | Configuration templates    |
-| [hub/](hub/)             | The Go service             |
-| [.githooks/](.githooks/) | Pre-commit check           |
+| Folder                   | Contents                |
+| ------------------------ | ----------------------- |
+| [docs/](docs/)           | Public blueprint        |
+| [scripts/](scripts/)     | Helper scripts          |
+| [deploy/](deploy/)       | Configuration templates |
+| [hub/](hub/)             | The Go service          |
+| [.githooks/](.githooks/) | Pre-commit check        |
 
 ## Working in this repository
 
