@@ -3,16 +3,52 @@
 set -euo pipefail
 export LC_ALL=C
 
+# to_seconds DURATION: prints a duration such as 24h or 90m in seconds.
+to_seconds() {
+  [[ $1 =~ ^([1-9][0-9]*)([hm])$ ]] || return 1
+  if [ "${BASH_REMATCH[2]}" = h ]; then
+    echo $((BASH_REMATCH[1] * 3600))
+  else
+    echo $((BASH_REMATCH[1] * 60))
+  fi
+}
+
+if ! window=$(to_seconds "${1:-24h}"); then
+  echo "usage: summarize.sh [DURATION], such as 24h (the default), 1h, or 90m" >&2
+  exit 2
+fi
+
 umask 077
 root=$(cd "$(dirname "$0")/../.." && pwd)
-day=$(ssh dogpi 'sed -n "2s/T.*//p" dogmon-baseline/metrics.csv')
-if [ -z "$day" ]; then
+mkdir -p "$root/private/baselines"
+tmp=$(mktemp -d "$root/private/baselines/.summarize.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+scp -q dogpi:dogmon-baseline/metrics.csv dogpi:dogmon-baseline/dns.csv "$tmp/"
+last=$(tail -n 1 "$tmp/metrics.csv" | cut -d, -f1)
+if [ "$last" = time ]; then
   echo "summarize: no samples on the Pi yet" >&2
   exit 1
 fi
+start=$(($(date -d "$last" +%s) - window))
+
+# recent FILE: prints the header and the rows from the window.
+recent() {
+  TZ=UTC awk -F, -v start="$start" '
+        # Unix time of an ISO 8601 time with an offset, such as 2026-12-01T17:08:00+01:00.
+        function epoch(t,   d, z) {
+            d = substr(t, 1, 19); gsub(/[-T:]/, " ", d)
+            z = substr(t, 21, 2) * 3600 + substr(t, 24, 2) * 60
+            return mktime(d) - (substr(t, 20, 1) == "-" ? -z : z)
+        }
+        NR == 1 || epoch($1) >= start' "$1"
+}
+recent "$tmp/metrics.csv" >"$tmp/metrics.recent"
+recent "$tmp/dns.csv" >"$tmp/dns.recent"
+day=$(sed -n '2s/T.*//p' "$tmp/metrics.recent")
 out="$root/private/baselines/$day"
 mkdir -p "$out"
-scp -q dogpi:dogmon-baseline/metrics.csv dogpi:dogmon-baseline/dns.csv "$out/"
+mv "$tmp/metrics.recent" "$out/metrics.csv"
+mv "$tmp/dns.recent" "$out/dns.csv"
 metrics="$out/metrics.csv" dns="$out/dns.csv"
 
 # values FILE N [FILTER]: values of column N, skipping the header and blanks.

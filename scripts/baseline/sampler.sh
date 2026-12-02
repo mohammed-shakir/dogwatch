@@ -3,10 +3,25 @@
 set -u
 export PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C
 
+# to_seconds DURATION: prints a duration such as 24h or 90m in seconds.
+to_seconds() {
+  [[ $1 =~ ^([1-9][0-9]*)([hm])$ ]] || return 1
+  if [ "${BASH_REMATCH[2]}" = h ]; then
+    echo $((BASH_REMATCH[1] * 3600))
+  else
+    echo $((BASH_REMATCH[1] * 60))
+  fi
+}
+
+if ! run=$(to_seconds "${1:-24h}"); then
+  echo "usage: sampler.sh [DURATION], such as 24h (the default), 1h, or 90m" >&2
+  exit 2
+fi
+
 disk=mmcblk0
 common="google.com apple.com microsoft.com wikipedia.org cloudflare.com"
 random_parent=example.com
-end=$(($(date +%s) + 86400))
+end=$(($(date +%s) + run))
 
 cd "$HOME/dogmon-baseline" || exit 1
 [ -s metrics.csv ] || echo "time,load1,cpu_pct,mem_avail_mb,temp_c,throttled,sectors_written" >metrics.csv
