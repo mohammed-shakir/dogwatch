@@ -1,0 +1,13 @@
+mqtt:
+  enabled: false
+
+detectors:
+  cpu1:
+    type: cpu
+
+telemetry:
+  version_check: false
+
+cameras: {}
+
+version: 0.18-0
