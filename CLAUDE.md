@@ -61,6 +61,9 @@ Safeguards in place:
 - Never run netfilter-persistent save while Docker runs; it would save
   Docker's and WireGuard's runtime rules. netfilter-persistent and
   iptables-persistent are held.
+- Run any write-heavy operation on the Pi, such as an image pull or
+  formatting, under a write cap with the DNS probe running; unthrottled
+  writes to the SD card can stall DNS.
 
 ## Engineering
 
@@ -119,8 +122,9 @@ cameras.
 
 Constraints to keep in mind:
 
-- Containers have CPU, memory, and log-size caps. Nothing binds to the ports
-  Pi-hole uses; only the app's HTTPS port is open on the LAN and VPN.
+- Containers have CPU, memory, disk-write, and log-size caps. Nothing binds
+  to the ports Pi-hole uses; only the app's HTTPS port is open on the LAN
+  and VPN.
 - Live video is H.264 passed through without transcoding and played with MSE.
 - Monitoring off disables every camera in Frigate; the hub confirms it, logs
   the period as "no data", and notifies both phones.
