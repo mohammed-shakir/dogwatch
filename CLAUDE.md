@@ -20,7 +20,7 @@ Pi; only encrypted push labels leave the home.
   details, device names, real configuration, logs, baseline output, camera
   images, or video.
 - Everything sensitive lives in private/ (ignored). Configuration in the
-  repository is templates only (*.example) with placeholders such as
+  repository is templates only (\*.example) with placeholders such as
   <CAMERA_HOST>. If an example address is unavoidable, use 192.0.2.x.
 - Committed test data is synthetic, or derived from real recordings with
   timestamps moved to a fixed fake date and camera, zone, and other
@@ -39,7 +39,7 @@ Pi; only encrypted push labels leave the home.
 Safeguards in place:
 
 - .gitignore excludes private/, env files, secrets/, keys and certificates,
-  every *.conf (WireGuard), real config files, CSV, logs, databases,
+  every \*.conf (WireGuard), real config files, CSV, logs, databases,
   backups, and camera media. Files ending in .example stay tracked.
 - .githooks/pre-commit (enable per clone with
   `git config core.hooksPath .githooks`) scans staged lines and file names
@@ -58,6 +58,9 @@ Safeguards in place:
   reconfigures anything, or reboots it, without showing me the exact
   command and waiting for my approval. Read-only commands are fine.
 - Reach the Pi only over SSH using the host alias dogpi.
+- Never run netfilter-persistent save while Docker runs; it would save
+  Docker's and WireGuard's runtime rules. netfilter-persistent and
+  iptables-persistent are held.
 
 ## Engineering
 
@@ -75,6 +78,9 @@ Safeguards in place:
 - Before writing configuration for Frigate, go2rtc, Mosquitto, Caddy,
   Docker, or the camera, check the current official documentation for
   the pinned version instead of relying on memory.
+- Container logs stay outside the encrypted container. They must not
+  record event details, labels, or when monitoring turns on or off; those
+  belong in the database. Set log levels accordingly, Frigate's included.
 - Prefer the simplest thing that works. No speculative features.
 - One task per commit; run tests before each commit once tests exist.
 - End every task with a short report: what changed, what was run, and what
@@ -85,13 +91,13 @@ Safeguards in place:
 One Raspberry Pi 5 (4 GB) runs the stack in containers next to its existing
 services, which must stay unaffected.
 
-| Component | Job |
-| --- | --- |
-| Frigate 0.18 (built-in go2rtc) | Camera streams, dog and bark detection, zones, event clips with pre-roll, 3-day retention |
-| Mosquitto | MQTT bus between Frigate and the hub |
-| Hub (Go) | Activity engine, alert rules, stats, Web Push, logins, pages, health checks |
-| Caddy | HTTPS and certificate renewal; passes the live stream from Frigate once the hub approves the session |
-| Web app | Live, Events, Timeline and stats, Settings; served by the hub |
+| Component                      | Job                                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Frigate 0.18 (built-in go2rtc) | Camera streams, dog and bark detection, zones, event clips with pre-roll, 3-day retention            |
+| Mosquitto                      | MQTT bus between Frigate and the hub                                                                 |
+| Hub (Go)                       | Activity engine, alert rules, stats, Web Push, logins, pages, health checks                          |
+| Caddy                          | HTTPS and certificate renewal; passes the live stream from Frigate once the hub approves the session |
+| Web app                        | Live, Events, Timeline and stats, Settings; served by the hub                                        |
 
 The hub is one process with four parts:
 
@@ -128,7 +134,7 @@ Constraints to keep in mind:
 
 - docs/: the public blueprint
 - scripts/: helper scripts
-- deploy/: configuration templates, *.example only (later)
+- deploy/: configuration templates, \*.example only (later)
 - hub/: the Go service (later)
 - .githooks/: the pre-commit check
 - .claude/settings.json: project settings for Claude Code (attribution off)
