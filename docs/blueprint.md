@@ -85,17 +85,17 @@ Besides the existing dynamic DNS updates, only encrypted push messages, certific
 
 - **Camera network:** cameras join the main Wi-Fi with reserved addresses, and a router rule blocks them from the internet. Guest networks are not used for the cameras, because they typically isolate clients from the rest of the home network, including the Pi.
 - **Remote access:** the existing WireGuard VPN, with on-demand activation on iPhone and always-on VPN on Android.
-- **HTTPS:** a Let's Encrypt certificate on a free subdomain, validated by a DNS record and renewed by Caddy. The name resolves only inside the home network. It's a free dedyn.io name at deSEC with no public address, and its token can only write the challenge record.
+- **HTTPS:** a Let's Encrypt certificate on a free subdomain, validated by a DNS record and renewed by Caddy. The name is a second name at the dynamic DNS provider, with the Pi's private LAN address as its public address, so it leads to the Pi only at home or over the VPN.
 - **Router hardening:** latest firmware, UPnP and WPS off, and the router's remote administration and cloud features off.
 - **Software-only off:** when monitoring is off the cameras stay powered, so their microphones are live but unreachable. Lens covers handle video physically.
 
-| Who                                               | What they see                           | Why                      |
-| ------------------------------------------------- | --------------------------------------- | ------------------------ |
-| Apple and Google push services                    | Encrypted message, timing, target phone | Alerts                   |
-| Let's Encrypt, deSEC, and public certificate logs | One hostname                            | HTTPS certificate        |
-| Dynamic DNS provider                              | The home IP address                     | VPN endpoint             |
-| Camera vendor                                     | Setup data, once                        | Onboarding               |
-| Software sources                                  | That updates are downloaded             | OS and container updates |
+| Who                                                                  | What they see                           | Why                      |
+| -------------------------------------------------------------------- | --------------------------------------- | ------------------------ |
+| Apple and Google push services                                       | Encrypted message, timing, target phone | Alerts                   |
+| Let's Encrypt, the dynamic DNS provider, and public certificate logs | One hostname                            | HTTPS certificate        |
+| Dynamic DNS provider                                                 | The home IP address                     | VPN endpoint             |
+| Camera vendor                                                        | Setup data, once                        | Onboarding               |
+| Software sources                                                     | That updates are downloaded             | OS and container updates |
 
 ## Software architecture
 
@@ -358,15 +358,15 @@ Backups are kept on the Pi, inside the encrypted container. Configuration templa
 
 Both users can operate the system. The storage passphrase and a one-page quick card live in a shared password-manager entry. Each phone has an SSH app whose key can only unlock and restart.
 
-| Situation                   | Response                                                                                                                      |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Pi restarted                | Unlock over SSH, then confirm the cameras and the health page                                                                 |
-| Camera offline              | Power-cycle it. If it recurs, apply the nightly restart or smart plug decided in the prototype.                               |
-| Phone lost                  | Revoke its VPN profile and app sessions, remove its push address, and change that person's password                           |
-| Card failure                | Reinstall the Pi on a new card, set up the existing services again, recreate the container, and rebuild from the repository   |
-| Pi stolen                   | Rebuild with new VPN keys for every device, change the Wi-Fi password, and replace the DNS token, certificate, and push keys  |
-| Moving home or a new router | Re-create the reservations, block rule, port forward, and local DNS name, then repeat the privacy checks                      |
-| Shutting the system down    | Destroy the container key, factory-reset the cameras, and remove the cameras from the Tapo account, and delete the deSEC name |
+| Situation                   | Response                                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Pi restarted                | Unlock over SSH, then confirm the cameras and the health page                                                                     |
+| Camera offline              | Power-cycle it. If it recurs, apply the nightly restart or smart plug decided in the prototype.                                   |
+| Phone lost                  | Revoke its VPN profile and app sessions, remove its push address, and change that person's password                               |
+| Card failure                | Reinstall the Pi on a new card, set up the existing services again, recreate the container, and rebuild from the repository       |
+| Pi stolen                   | Rebuild with new VPN keys for every device, change the Wi-Fi password, and replace the DNS token, certificate, and push keys      |
+| Moving home or a new router | Re-create the reservations, block rule, port forward, and local DNS name, then repeat the privacy checks                          |
+| Shutting the system down    | Destroy the container key, factory-reset the cameras, and remove the cameras from the Tapo account, and delete the app's DNS name |
 
 The only recurring cost is electricity, about 100 kWh a year by estimate. Each camera typically draws 2.5 W.
 
