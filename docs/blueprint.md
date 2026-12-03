@@ -151,7 +151,7 @@ Nothing in the hub is specific to the Tapo C100. Any camera that passes the acce
 
 ### Protecting existing services
 
-- Every container has CPU, memory, and disk-write caps, because unthrottled writes to an SD card can stall DNS. Frigate starts at 3 of 4 cores and 1.8 GB.
+- Every container has CPU, memory, and disk-write caps, because unthrottled writes to an SD card can stall DNS. Writes into the encrypted container are capped on its decrypted device, because a cap on the card doesn't see them. Frigate starts at 3 of 4 cores and 1.8 GB.
 - Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, chosen at stage 4. Only that port is open on the LAN and VPN.
 - Container logs have size limits, so they cannot fill the card.
 - Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras off.
