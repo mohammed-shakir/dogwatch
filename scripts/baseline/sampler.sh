@@ -55,6 +55,10 @@ dns_probe() {
 }
 
 echo "sampler started at $(date -Is), pid $$, ends at $(date -Is -d "@$end")"
+# Looks up the common names once, unrecorded, so "common" lookups are cached ones.
+for name in $common; do
+  dig @127.0.0.1 +tries=1 +time=5 "$name" A >/dev/null 2>&1
+done
 cpu_times
 prev_busy=$busy prev_total=$total
 while :; do
