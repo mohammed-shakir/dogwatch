@@ -12,11 +12,20 @@ die() {
   exit 1
 }
 
+# The compose file lives in the container, so the stack can only start once
+# it is unlocked.
+start_stack() {
+  if [ -f "$mnt/compose.yml" ]; then
+    docker compose -f "$mnt/compose.yml" up -d
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run it with sudo"
 [ -t 0 ] || die "run it in an interactive terminal (ssh -t), so you can type the passphrase"
 
 if mountpoint -q "$mnt"; then
   echo "Already unlocked: $mnt is mounted."
+  start_stack
   exit 0
 fi
 # While locked the mount point is immutable and empty. Anything in it was
@@ -29,3 +38,4 @@ if ! mount -o nodev,nosuid,noatime "/dev/mapper/$name" "$mnt"; then
   die "mount failed; the container is locked again"
 fi
 echo "Unlocked: $mnt is mounted."
+start_stack

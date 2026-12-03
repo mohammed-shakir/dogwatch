@@ -1,0 +1,23 @@
+{
+	# Pi-hole keeps ports 80 and 443, so there is no HTTP listener to redirect from.
+	auto_https disable_redirects
+}
+
+<APP_HOST>:8443 {
+	tls {
+		# Let's Encrypt only, so Caddy's default ZeroSSL fallback is never used.
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			dns duckdns {
+				# Read when Caddy starts, so the token never appears in Caddy's saved config.
+				api_token {file./run/secrets/duckdns_token}
+				# DuckDNS's own name server instead of the module's default, Google's 8.8.8.8.
+				resolver ns1.duckdns.org:53
+			}
+			# DuckDNS's TTL is 60 s; the certbot DuckDNS plugin's examples wait 60 s too.
+			propagation_delay 60s
+		}
+	}
+
+	respond "dogwatch: the hub is not running yet." 200
+}

@@ -1,0 +1,39 @@
+name: dogwatch
+
+services:
+  caddy:
+    # Built on the laptop from deploy/caddy/Dockerfile and loaded on the Pi.
+    image: dogwatch-caddy:2.11.9-duckdns0.5.0
+    pull_policy: never
+    # Restarts after a crash, but not when Docker starts at boot; the unlock
+    # script starts the stack once the container is mounted.
+    restart: on-failure
+    ports:
+      # The LAN address only. VPN clients reach it through the tunnel.
+      - "<PI_LAN_IP>:8443:8443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    secrets:
+      - duckdns_token
+    # Anything written outside the bind mounts would land unencrypted on the card.
+    read_only: true
+    cpus: 0.5
+    mem_limit: 128m
+    blkio_config:
+      device_write_bps:
+        # A cap on the card doesn't see writes into the encrypted container.
+        - path: /dev/mapper/dogwatch
+          rate: 1mb
+        - path: /dev/mmcblk0
+          rate: 1mb
+    logging:
+      driver: local
+      options:
+        max-size: 1m
+        max-file: "3"
+
+secrets:
+  duckdns_token:
+    file: ./secrets/duckdns_token
