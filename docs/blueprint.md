@@ -76,7 +76,7 @@ Besides the existing dynamic DNS updates, only encrypted push messages, certific
 | Threat                       | Control                                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Someone on the internet      | WireGuard is the only open port. No camera or app is exposed.                                                                                                                                                                                                                                                                                          |
-| Camera firmware phoning home | The router blocks each camera from the internet. One-time setup uses a throwaway vendor account.                                                                                                                                                                                                                                                       |
+| Camera firmware phoning home | The router blocks each camera from the internet. One-time setup uses the vendor account.                                                                                                                                                                                                                                                               |
 | Another device on the Wi-Fi  | Streams and the app need credentials. Visitors use a guest network.                                                                                                                                                                                                                                                                                    |
 | Lost or stolen phone         | One revocable VPN profile and app session per phone.                                                                                                                                                                                                                                                                                                   |
 | Stolen Pi                    | Clips, databases, and keys sit in a 40 GB encrypted container, unlocked by passphrase after each boot. Only the push key and the phones' push addresses stay outside it, so the restart notice can go out before unlock. Docker's images and its size-capped container logs also stay outside it; the logs carry no event details or monitoring times. |
@@ -85,17 +85,17 @@ Besides the existing dynamic DNS updates, only encrypted push messages, certific
 
 - **Camera network:** cameras join the main Wi-Fi with reserved addresses, and a router rule blocks them from the internet. Guest networks are not used for the cameras, because they typically isolate clients from the rest of the home network, including the Pi.
 - **Remote access:** the existing WireGuard VPN, with on-demand activation on iPhone and always-on VPN on Android.
-- **HTTPS:** a Let's Encrypt certificate on a free subdomain, validated by a DNS record and renewed by Caddy. The name resolves only inside the home network.
+- **HTTPS:** a Let's Encrypt certificate on a free subdomain, validated by a DNS record and renewed by Caddy. The name resolves only inside the home network. It's a free dedyn.io name at deSEC with no public address, and its token can only write the challenge record.
 - **Router hardening:** latest firmware, UPnP and WPS off, and the router's remote administration and cloud features off.
 - **Software-only off:** when monitoring is off the cameras stay powered, so their microphones are live but unreachable. Lens covers handle video physically.
 
-| Who                            | What they see                           | Why                      |
-| ------------------------------ | --------------------------------------- | ------------------------ |
-| Apple and Google push services | Encrypted message, timing, target phone | Alerts                   |
-| Let's Encrypt and the DNS host | One hostname                            | HTTPS certificate        |
-| Dynamic DNS provider           | The home IP address                     | VPN endpoint             |
-| Camera vendor                  | Setup data, once                        | Onboarding               |
-| Software sources               | That updates are downloaded             | OS and container updates |
+| Who                                               | What they see                           | Why                      |
+| ------------------------------------------------- | --------------------------------------- | ------------------------ |
+| Apple and Google push services                    | Encrypted message, timing, target phone | Alerts                   |
+| Let's Encrypt, deSEC, and public certificate logs | One hostname                            | HTTPS certificate        |
+| Dynamic DNS provider                              | The home IP address                     | VPN endpoint             |
+| Camera vendor                                     | Setup data, once                        | Onboarding               |
+| Software sources                                  | That updates are downloaded             | OS and container updates |
 
 ## Software architecture
 
@@ -152,7 +152,7 @@ Nothing in the hub is specific to the Tapo C100. Any camera that passes the acce
 ### Protecting existing services
 
 - Every container has CPU, memory, and disk-write caps, because unthrottled writes to an SD card can stall DNS. Writes into the encrypted container are capped on its decrypted device, because a cap on the card doesn't see them. Frigate starts at 3 of 4 cores and 1.8 GB.
-- Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, chosen at stage 4. Only that port is open on the LAN and VPN.
+- Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, 8443, published only on the Pi's LAN address. Only that port is open on the LAN and VPN.
 - Container logs have size limits, so they cannot fill the card.
 - Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras off.
 
@@ -199,7 +199,7 @@ One camera in the living room has to prove every risky assumption before the ful
 6. **Test campaign:** fault injection, privacy checks, then a 7-day soak in normal use.
 7. **Decision:** review, tune, and decide on deferred hardware before the full build.
 
-The camera acceptance test is: set up with a throwaway account, update firmware, create the stream login, turn off cloud features, block it at the router, then confirm the stream survives a power cycle, a Wi-Fi restart, and two days blocked.
+The camera acceptance test is: set up with the vendor account, update firmware, create the stream login, turn off cloud features, block it at the router, then confirm the stream survives a power cycle, a Wi-Fi restart, and two days blocked.
 
 | Area                      | Pass when                                                                                                                                                                                                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -358,15 +358,15 @@ Backups are kept on the Pi, inside the encrypted container. Configuration templa
 
 Both users can operate the system. The storage passphrase and a one-page quick card live in a shared password-manager entry. Each phone has an SSH app whose key can only unlock and restart.
 
-| Situation                   | Response                                                                                                                     |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Pi restarted                | Unlock over SSH, then confirm the cameras and the health page                                                                |
-| Camera offline              | Power-cycle it. If it recurs, apply the nightly restart or smart plug decided in the prototype.                              |
-| Phone lost                  | Revoke its VPN profile and app sessions, remove its push address, and change that person's password                          |
-| Card failure                | Reinstall the Pi on a new card, set up the existing services again, recreate the container, and rebuild from the repository  |
-| Pi stolen                   | Rebuild with new VPN keys for every device, change the Wi-Fi password, and replace the DNS token, certificate, and push keys |
-| Moving home or a new router | Re-create the reservations, block rule, port forward, and local DNS name, then repeat the privacy checks                     |
-| Shutting the system down    | Destroy the container key, factory-reset the cameras, and delete the throwaway account and DNS name                          |
+| Situation                   | Response                                                                                                                      |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Pi restarted                | Unlock over SSH, then confirm the cameras and the health page                                                                 |
+| Camera offline              | Power-cycle it. If it recurs, apply the nightly restart or smart plug decided in the prototype.                               |
+| Phone lost                  | Revoke its VPN profile and app sessions, remove its push address, and change that person's password                           |
+| Card failure                | Reinstall the Pi on a new card, set up the existing services again, recreate the container, and rebuild from the repository   |
+| Pi stolen                   | Rebuild with new VPN keys for every device, change the Wi-Fi password, and replace the DNS token, certificate, and push keys  |
+| Moving home or a new router | Re-create the reservations, block rule, port forward, and local DNS name, then repeat the privacy checks                      |
+| Shutting the system down    | Destroy the container key, factory-reset the cameras, and remove the cameras from the Tapo account, and delete the deSEC name |
 
 The only recurring cost is electricity, about 100 kWh a year by estimate. Each camera typically draws 2.5 W.
 
@@ -386,10 +386,7 @@ The design runs Frigate outside its recommended setup in two ways, and the proto
 | Activity states are approximate                                          | Existing models only, no training                                 | 85% spot-check gates and time-boxed tuning                                                                                         |
 | iPhone alerts depend on Apple keeping Home Screen web apps               | A native app needs a paid developer account                       | Re-test after each major iOS update                                                                                                |
 
-Open decisions, beyond those waiting on the prototype:
-
-- Which free DNS provider hosts the subdomain. It is chosen at prototype stage 4.
-- Which exact Frigate release to pin. It is chosen at prototype stage 3.
+No open decisions remain beyond those waiting on the prototype's tests.
 
 ## Sources
 
