@@ -78,6 +78,8 @@ Safeguards in place:
 - Cameras are data, not code. Nothing may assume a fixed number of cameras
   or a specific camera model.
 - Pin every container image and tool version.
+- Pin dependencies and images to releases at least two weeks old, unless
+  a newer one fixes a problem that affects this project.
 - Before writing configuration for Frigate, go2rtc, Mosquitto, Caddy,
   Docker, or the camera, check the current official documentation for
   the pinned version instead of relying on memory.
@@ -94,13 +96,13 @@ Safeguards in place:
 One Raspberry Pi 5 (4 GB) runs the stack in containers next to its existing
 services, which must stay unaffected.
 
-| Component                      | Job                                                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Frigate 0.18 (built-in go2rtc) | Camera streams, dog and bark detection, zones, event clips with pre-roll, 3-day retention            |
-| Mosquitto                      | MQTT bus between Frigate and the hub                                                                 |
-| Hub (Go)                       | Activity engine, alert rules, stats, Web Push, logins, pages, health checks                          |
-| Caddy                          | HTTPS and certificate renewal; passes the live stream from Frigate once the hub approves the session |
-| Web app                        | Live, Events, Timeline and stats, Settings; served by the hub                                        |
+| Component                      | Job                                                                                       |
+| ------------------------------ | ----------------------------------------------------------------------------------------- |
+| Frigate 0.18 (built-in go2rtc) | Camera streams, dog and bark detection, zones, event clips with pre-roll, 3-day retention |
+| Mosquitto                      | MQTT bus between Frigate and the hub                                                      |
+| Hub (Go)                       | Activity engine, alert rules, stats, Web Push, logins, pages, health checks               |
+| Caddy                          | HTTPS and certificate renewal; passes everything to the hub                               |
+| Web app                        | Live, Events, Timeline and stats, Settings; served by the hub                             |
 
 The hub is one process with four parts:
 
