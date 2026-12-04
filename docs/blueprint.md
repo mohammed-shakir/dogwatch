@@ -28,7 +28,7 @@ The system does four things, in priority order: live video, alerts, activity rec
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Cameras              | Three with microphones: living room, dining area and kitchen, hallway and entrance. Daylight only. Built and proven on one camera first, and designed for any number.                                        |
 | Live view            | An installable web app on iPhone and Android, reachable only at home or over the VPN. Two accounts.                                                                                                          |
-| Clips                | Event-triggered, with pre-roll and a snapshot. Kept 3 days under a size cap, oldest deleted first. No continuous recording.                                                                                  |
+| Clips                | Event-triggered, with pre-roll and a snapshot. Kept 3 days. Frigate deletes the oldest if the encrypted container runs low, and the health page warns at 80% full. No continuous recording.                  |
 | Alerts               | Encrypted push with a short label, within about 10 seconds. Duration and cooldown rules, per-person settings.                                                                                                |
 | Activity             | Not visible, resting, active, playing, barking, whining or howling, pacing, at the door, time to settle.                                                                                                     |
 | History              | Day timeline, bark log, daily and weekly summaries. Detail kept 90 days, then rolled up, under a database size cap.                                                                                          |
@@ -87,7 +87,7 @@ Besides the existing dynamic DNS updates, only encrypted push messages, certific
 - **Remote access:** the existing WireGuard VPN, with on-demand activation on iPhone and always-on VPN on Android.
 - **HTTPS:** a Let's Encrypt certificate on a free subdomain, validated by a DNS record and renewed by Caddy. The name is a second name at the dynamic DNS provider, with the Pi's private LAN address as its public address, so it leads to the Pi only at home or over the VPN.
 - **Router hardening:** latest firmware, UPnP and WPS off, and the router's remote administration and cloud features off.
-- **Software-only off:** when monitoring is off the cameras stay powered, so their microphones are live but unreachable. Lens covers handle video physically.
+- **Software-only off:** when monitoring is off the cameras stay powered, so their microphones are live but unreachable. Lens covers handle video physically. Frigate listens only for barking, howling, and whining; its speech and yell labels stay off, so conversations never become events or recordings.
 
 | Who                                                                  | What they see                           | Why                      |
 | -------------------------------------------------------------------- | --------------------------------------- | ------------------------ |
@@ -106,7 +106,7 @@ Frigate does the video and detection work, and one small Go service, the hub, do
 | [Frigate](https://docs.frigate.video/) 0.18, with built-in go2rtc | Camera streams, dog and bark detection, zones, event clips, 3-day retention | Open source               |
 | Mosquitto                                                         | Message bus between Frigate and the hub                                     | Open source               |
 | Hub                                                               | Activity engine, alert rules, stats, push, logins, pages, health checks     | Custom, Go                |
-| Caddy                                                             | HTTPS, certificate renewal, routing once the hub approves the session       | Open source               |
+| Caddy                                                             | HTTPS and certificate renewal; passes everything to the hub                 | Open source               |
 | Web app                                                           | Four screens: Live, Events, Timeline and stats, Settings                    | Custom, served by the hub |
 
 ### The hub
@@ -130,7 +130,7 @@ The hub is one process with four parts: ingest, engine, store, and web. The engi
 
 ### Key flows
 
-- **Live view:** the phone reaches Caddy over the VPN, the hub confirms the session, and Caddy passes the stream straight from Frigate. Video is H.264, never transcoded, played with the MSE player on the HTTPS port. iPhones need iOS 17.1 or later.
+- **Live view:** the phone reaches Caddy over the VPN, the hub checks the session and passes the stream through from Frigate. It refuses streams while monitoring is off and closes open ones when it turns off. Video is H.264, never transcoded, played with the MSE player on the HTTPS port. iPhones need iOS 17.1 or later.
 - **Alert:** Frigate hears a bark, the hub applies duration and cooldown rules, and an encrypted push goes out. Tapping it opens the event with its snapshot and clip.
 - **Monitoring off:** the hub switches a Frigate profile that disables all cameras, confirms each one reports disabled, logs the period as "no data", and notifies both phones.
 - **Boot:** existing services start on their own, a boot task pushes a restart notice, either user unlocks the container over SSH, and the stack starts. The container is never opened during boot, so boot can't wait on a passphrase. Its empty mount point is write-protected, so nothing lands on the card unencrypted while it's locked, and containers keep their data only in bind mounts inside it.
@@ -153,7 +153,7 @@ Nothing in the hub is specific to the Tapo C100. Any camera that passes the acce
 
 - Every container has CPU, memory, and disk-write caps, because unthrottled writes to an SD card can stall DNS. Writes into the encrypted container are capped on its decrypted device, because a cap on the card doesn't see them. Frigate starts at 3 of 4 cores and 1.8 GB.
 - Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, 8443, published only on the Pi's LAN address. Only that port is open on the LAN and VPN.
-- Container logs have size limits, so they cannot fill the card.
+- Container logs have size limits, so they cannot fill the card. Frigate's container logs are off, because its web server logs every request; its own logs stay in memory.
 - Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras off.
 
 Left out on purpose: Home Assistant, Frigate's AI extras, WebRTC, a separate database server, and Frigate's own notifications.
@@ -183,7 +183,7 @@ Engine rules:
 - One fused "where is he" estimate is kept across all cameras.
 - Every threshold is a setting in the database, editable in the app.
 
-Zones are the couch, the bowls, and the door, with his bed as an optional extra. Frigate judges zone presence by the bottom centre of his detection box, so each zone is drawn where the bottom of his body will be.
+Zones are the couch, the bowls, and the door, with his bed as an optional extra. Zone names are unique and never match a camera name, because both share one MQTT topic level. Frigate judges zone presence by the bottom centre of his detection box, so each zone is drawn where the bottom of his body will be.
 
 Masks are kept to a minimum, for example an object mask and a motion mask over a TV screen, and an object mask over a mirror.
 
