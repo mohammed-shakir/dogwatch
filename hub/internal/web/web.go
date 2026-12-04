@@ -91,6 +91,7 @@ type page struct {
 	Error     string
 	Notice    string
 	Device    string // login form
+	DeviceApp string // login form, when opened from the Home Screen
 	Sessions  []sessionRow
 	MinLength int
 }

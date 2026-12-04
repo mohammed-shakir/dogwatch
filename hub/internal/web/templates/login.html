@@ -11,7 +11,7 @@
   </label>
   <label>
     This device
-    <input name="device" value="{{.Device}}" maxlength="40" required />
+    <input name="device" value="{{.Device}}" {{with .DeviceApp}}data-app="{{.}}" {{end}}maxlength="40" required />
     <small>Shown in Settings, so you can tell your sessions apart.</small>
   </label>
   <button type="submit">Log in</button>

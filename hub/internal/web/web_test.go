@@ -187,7 +187,7 @@ func TestPublicAndProtected(t *testing.T) {
 	r := h.do(c, "GET", "/healthz", nil)
 	expect(t, "healthz", r, 200, "ok")
 	r = h.do(c, "GET", "/login", nil)
-	expect(t, "login page", r, 200, `name="password"`, `value="iPhone"`)
+	expect(t, "login page", r, 200, `name="password"`, `value="iPhone Safari" data-app="iPhone app"`)
 	if r.header.Get("Content-Security-Policy") != contentSecurityPolicy || r.header.Get("X-Content-Type-Options") != "nosniff" ||
 		r.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("login page headers: %v", r.header)
@@ -509,12 +509,35 @@ func TestCleanDevice(t *testing.T) {
 	for in, want := range map[string]string{
 		"  Kitchen   phone ":    "Kitchen phone",
 		"tab\there\nnewline":    "tab here newline",
-		"":                      "iPhone",
-		"\x00\x01":              "iPhone",
+		"":                      "iPhone Safari",
+		"\x00\x01":              "iPhone Safari",
 		strings.Repeat("å", 50): strings.Repeat("å", 40),
 	} {
 		if got := cleanDevice(in, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"); got != want {
 			t.Errorf("cleanDevice(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDeviceNames(t *testing.T) {
+	for ua, want := range map[string][2]string{
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1": {"iPhone Safari", "iPhone app"},
+		"Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36":                   {"Android", "Android app"},
+		"Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0":                                                                  {"Laptop", ""},
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36":                         {"Laptop", ""},
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15":                   {"Laptop", ""},
+		"curl/8.11.0": {"Browser", ""},
+	} {
+		if b, a := deviceNames(ua); b != want[0] || a != want[1] {
+			t.Errorf("deviceNames(%.40q) = %q, %q; want %q, %q", ua, b, a, want[0], want[1])
+		}
+	}
+
+	// A desktop browser gets no app name, so app.js leaves the field alone.
+	h := newHarness(t, cheap)
+	r := h.do(h.browser(), "GET", "/login", nil, "User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")
+	expect(t, "desktop login page", r, 200, `value="Laptop" maxlength`)
+	if strings.Contains(r.body, "data-app") {
+		t.Error("the desktop login page suggests an app name")
 	}
 }

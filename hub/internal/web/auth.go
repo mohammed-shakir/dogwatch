@@ -100,7 +100,8 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, http.StatusOK, "login", page{Title: "Log in", Device: deviceName(r.UserAgent())})
+	browser, app := deviceNames(r.UserAgent())
+	s.render(w, http.StatusOK, "login", page{Title: "Log in", Device: browser, DeviceApp: app})
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -261,16 +262,21 @@ func clientAddr(r *http.Request) string {
 	return host
 }
 
-func deviceName(ua string) string {
-	for _, d := range []struct{ match, name string }{
-		{"iPhone", "iPhone"}, {"iPad", "iPad"}, {"Android", "Android"},
-		{"Macintosh", "Mac"}, {"Windows", "Windows"}, {"Linux", "Linux"},
-	} {
-		if strings.Contains(ua, d.match) {
-			return d.name
-		}
+// deviceNames suggests names for the login form: one for a browser and, on a
+// phone, one for the app opened from the Home Screen, which app.js picks when
+// the page runs standalone.
+func deviceNames(ua string) (browser, app string) {
+	switch {
+	case strings.Contains(ua, "iPhone"):
+		return "iPhone Safari", "iPhone app"
+	case strings.Contains(ua, "iPad"):
+		return "iPad Safari", "iPad app"
+	case strings.Contains(ua, "Android"):
+		return "Android", "Android app"
+	case strings.Contains(ua, "Macintosh"), strings.Contains(ua, "Windows"), strings.Contains(ua, "Linux"), strings.Contains(ua, "CrOS"):
+		return "Laptop", ""
 	}
-	return "Browser"
+	return "Browser", ""
 }
 
 // cleanDevice keeps a typed device name printable and short.
@@ -280,7 +286,7 @@ func cleanDevice(v, ua string) string {
 		v = string(r[:40])
 	}
 	if v == "" {
-		return deviceName(ua)
+		v, _ = deviceNames(ua)
 	}
 	return v
 }
