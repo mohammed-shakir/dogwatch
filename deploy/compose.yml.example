@@ -34,6 +34,43 @@ services:
         max-size: 1m
         max-file: "3"
 
+  hub:
+    # Built on the laptop from hub/Dockerfile and loaded on the Pi. HUB_TAG is
+    # set in .env next to this file, so a rollback changes one line.
+    image: dogwatch-hub:${HUB_TAG:?set HUB_TAG in .env}
+    pull_policy: never
+    restart: on-failure
+    # No published ports: only Caddy reaches it, on the project network.
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Below mem_limit, so the Go runtime collects garbage before the kernel kills it.
+      GOMEMLIMIT: 128MiB
+    cpus: 0.5
+    mem_limit: 160m
+    pids_limit: 64
+    blkio_config:
+      device_write_bps:
+        - path: /dev/mapper/dogwatch
+          rate: 2mb
+        - path: /dev/mmcblk0
+          rate: 1mb
+    logging:
+      driver: local
+      options:
+        max-size: 1m
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "/hub", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
 secrets:
   duckdns_token:
     file: ./secrets/duckdns_token

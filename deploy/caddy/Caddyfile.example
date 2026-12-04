@@ -19,5 +19,6 @@
 		}
 	}
 
-	respond "dogwatch: the hub is not running yet." 200
+	# Everything goes to the hub, which checks logins and passes the live stream through.
+	reverse_proxy hub:8080
 }
