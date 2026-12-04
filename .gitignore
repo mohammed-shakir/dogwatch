@@ -82,6 +82,10 @@ logs/
 *.[aA][aA][cC]
 *.[mM]4[aA]
 
+# The only images tracked: the app's icons, drawn by
+# hub/internal/web/icon_test.go.
+!/hub/internal/web/static/icon-*.png
+
 # Go
 *.exe
 *.exe~

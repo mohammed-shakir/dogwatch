@@ -1,0 +1,42 @@
+{{define "content"}}
+<h1>Settings</h1>
+<section>
+  <h2>Sessions</h2>
+  <p>Logged in as {{.User.DisplayName}} ({{.User.Username}}).</p>
+  <ul class="sessions">
+    {{- range .Sessions}}
+    <li>
+      <div>
+        <strong>{{.Device}}</strong>{{if .Current}} <span class="tag">this device</span>{{end}}
+        <small>Logged in {{when .CreatedAt}} · last used {{when .LastSeenAt}}</small>
+      </div>
+      {{- if .Current}}
+      <form method="post" action="/logout"><button type="submit" class="secondary">Log out</button></form>
+      {{- else}}
+      <form method="post" action="/settings/sessions/{{.ID}}/revoke"><button type="submit" class="secondary">Log out</button></form>
+      {{- end}}
+    </li>
+    {{- end}}
+  </ul>
+</section>
+<section>
+  <h2>Password</h2>
+  <form method="post" action="/settings/password" class="stack">
+    <input name="username" value="{{.User.Username}}" autocomplete="username" hidden />
+    <label>
+      Current password
+      <input name="current" type="password" autocomplete="current-password" required />
+    </label>
+    <label>
+      New password
+      <input name="new" type="password" autocomplete="new-password" minlength="{{.MinLength}}" required />
+      <small>At least {{.MinLength}} characters.</small>
+    </label>
+    <label>
+      New password again
+      <input name="repeat" type="password" autocomplete="new-password" minlength="{{.MinLength}}" required />
+    </label>
+    <button type="submit">Change password</button>
+  </form>
+</section>
+{{end}}

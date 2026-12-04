@@ -83,9 +83,7 @@ func (s *Store) Close() error {
 // AddSystemEvent records an operational event: the log for anything container
 // logs must not hold.
 func (s *Store) AddSystemEvent(ctx context.Context, at time.Time, kind, detail string) error {
-	_, err := s.w.ExecContext(ctx,
-		"INSERT INTO system_event (at, kind, detail) VALUES (?, ?, ?)", at.UnixMilli(), kind, detail)
-	return err
+	return addEvent(ctx, s.w, at, 0, kind, detail)
 }
 
 // restrict makes files readable by the hub's user only. SQLite creates a

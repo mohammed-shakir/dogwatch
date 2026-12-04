@@ -8,11 +8,14 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the image has no zoneinfo; TZ sets the local day
 
 	"dogwatch/hub/internal/app"
+	"dogwatch/hub/internal/password"
 	"dogwatch/hub/internal/store"
 )
 
@@ -22,7 +25,8 @@ commands:
   serve             run the hub
   healthcheck       exit 0 if the local hub answers /healthz
   backup            back up the database now, next to a running hub
-  restore <backup>  replace the database with a backup; the hub must be stopped`
+  restore <backup>  replace the database with a backup; the hub must be stopped
+  user add <name>   add an account; the password is read from standard input`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -39,6 +43,8 @@ func main() {
 		err = backup(args)
 	case "restore":
 		err = restore(args)
+	case "user":
+		err = user(args)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -123,5 +129,57 @@ func restore(args []string) error {
 		return err
 	}
 	fmt.Println("restored; the previous database is hub.db.before-restore")
+	return nil
+}
+
+var validUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+
+// user adds an account. The password comes from standard input, so it is
+// typed at a hidden prompt and never appears in a command line.
+func user(args []string) error {
+	const use = "usage: hub user add [-data DIR] [-name DISPLAY_NAME] USERNAME < password"
+	if len(args) == 0 || args[0] != "add" {
+		return errors.New(use)
+	}
+	fs := flag.NewFlagSet("user add", flag.ContinueOnError)
+	data := dataFlag(fs)
+	name := fs.String("name", "", "display name (default: the username)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New(use)
+	}
+	username := strings.ToLower(fs.Arg(0))
+	if !validUsername.MatchString(username) {
+		return errors.New("a username is 1 to 32 lowercase letters, digits, dots, dashes, or underscores")
+	}
+	display := strings.TrimSpace(*name)
+	if display == "" {
+		display = username
+	}
+	pw, err := password.Read(os.Stdin)
+	if err != nil {
+		return err
+	}
+	if err := password.Check(pw); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, *data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	start := time.Now()
+	hash, err := password.Hash(pw, password.Default)
+	if err != nil {
+		return err
+	}
+	took := time.Since(start)
+	if _, err := st.CreateUser(ctx, time.Now(), username, display, hash); err != nil {
+		return err
+	}
+	fmt.Printf("added %s; hashing the password took %.2f s\n", username, took.Seconds())
 	return nil
 }

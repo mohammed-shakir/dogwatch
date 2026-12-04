@@ -27,7 +27,7 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store) error {
 	}()
 
 	srv := &http.Server{
-		Handler:           web.New(),
+		Handler:           web.New(web.Config{Store: st}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

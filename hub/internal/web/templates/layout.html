@@ -1,0 +1,36 @@
+{{define "layout" -}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#2e6b5e" />
+    <title>{{.Title}} · dogwatch</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="{{static "icon-192.png"}}" />
+    <link rel="apple-touch-icon" href="{{static "icon-180.png"}}" />
+    <link rel="stylesheet" href="{{static "app.css"}}" />
+    <script src="{{static "app.js"}}" defer></script>
+  </head>
+  <body>
+    <header class="bar">
+      <span class="brand">dogwatch</span>
+      {{- if .User}}
+      <nav>
+        <a href="/" {{if eq .Nav "live"}}aria-current="page"{{end}}>Live</a>
+        <a href="/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>Settings</a>
+      </nav>
+      {{- end}}
+    </header>
+    <main>
+      {{- if .Error}}
+      <p class="message error" role="alert">{{.Error}}</p>
+      {{- end}}
+      {{- if .Notice}}
+      <p class="message notice" role="status">{{.Notice}}</p>
+      {{- end}}
+      {{template "content" .}}
+    </main>
+  </body>
+</html>
+{{- end}}
