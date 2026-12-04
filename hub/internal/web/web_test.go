@@ -63,6 +63,13 @@ type response struct {
 
 func newHarness(t *testing.T, params password.Params) *harness {
 	t.Helper()
+	return newHarnessWith(t, Config{Password: params})
+}
+
+// newHarnessWith starts the hub with cfg; the store, clock, and logs are the
+// harness's own.
+func newHarnessWith(t *testing.T, cfg Config) *harness {
+	t.Helper()
 	h := &harness{t: t, dir: t.TempDir(), clock: &clock{t: time.Date(2000, 1, 3, 12, 0, 0, 0, time.UTC)}, logs: &bytes.Buffer{}}
 	var err error
 	if h.st, err = store.Open(context.Background(), h.dir); err != nil {
@@ -72,7 +79,8 @@ func newHarness(t *testing.T, params password.Params) *harness {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(h.logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	h.srv = httptest.NewTLSServer(New(Config{Store: h.st, Now: h.clock.now, Password: params}))
+	cfg.Store, cfg.Now = h.st, h.clock.now
+	h.srv = httptest.NewTLSServer(New(cfg))
 	t.Cleanup(h.srv.Close)
 	return h
 }
@@ -101,16 +109,20 @@ func (h *harness) browser() *http.Client {
 // value pairs) say otherwise.
 func (h *harness) do(c *http.Client, method, path string, form url.Values, headers ...string) response {
 	h.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
+	if form == nil {
+		return h.send(c, method, path, "", nil, headers...)
 	}
+	return h.send(c, method, path, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), headers...)
+}
+
+func (h *harness) send(c *http.Client, method, path, contentType string, body io.Reader, headers ...string) response {
+	h.t.Helper()
 	req, err := http.NewRequest(method, h.srv.URL+path, body)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")

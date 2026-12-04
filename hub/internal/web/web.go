@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dogwatch/hub/internal/password"
+	"dogwatch/hub/internal/push"
 	"dogwatch/hub/internal/store"
 )
 
@@ -23,9 +24,11 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 	"connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 type Config struct {
-	Store    *store.Store
-	Now      func() time.Time // nil: time.Now
-	Password password.Params  // zero: password.Default
+	Store       *store.Store
+	Now         func() time.Time // nil: time.Now
+	Password    password.Params  // zero: password.Default
+	Push        *push.Sender     // nil: notifications are off
+	PushChanged func()           // called after push addresses change
 }
 
 type server struct {
@@ -37,6 +40,8 @@ type server struct {
 	addrs    *limiter
 	hashSlot chan struct{} // one Argon2id hash at a time keeps memory inside the cap
 	dummy    string        // checked for unknown usernames, so they take as long
+	push     *push.Sender
+	changed  func()
 }
 
 func New(cfg Config) http.Handler {
@@ -47,6 +52,11 @@ func New(cfg Config) http.Handler {
 		accounts: newLimiter(accountFailures, lockout),
 		addrs:    newLimiter(addressFailures, lockout),
 		hashSlot: make(chan struct{}, 1),
+		push:     cfg.Push,
+		changed:  cfg.PushChanged,
+	}
+	if s.changed == nil {
+		s.changed = func() {}
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -68,6 +78,9 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /settings", s.authed(s.settings))
 	mux.HandleFunc("POST /settings/sessions/{id}/revoke", s.authed(s.revoke))
 	mux.HandleFunc("POST /settings/password", s.authed(s.changePassword))
+	mux.HandleFunc("POST /settings/push", s.authed(s.pushOn))
+	mux.HandleFunc("POST /settings/push/off", s.authed(s.pushOff))
+	mux.HandleFunc("POST /settings/push/{id}/test", s.authed(s.pushTest))
 	mux.HandleFunc("GET /static/{name}", serveStatic)
 	mux.HandleFunc("GET /manifest.webmanifest", serveRootFile("manifest.webmanifest", "application/manifest+json"))
 	mux.HandleFunc("GET /sw.js", serveRootFile("sw.js", "text/javascript; charset=utf-8"))
@@ -94,6 +107,7 @@ type page struct {
 	DeviceApp string // login form, when opened from the Home Screen
 	Sessions  []sessionRow
 	MinLength int
+	Push      *pushView // nil when notifications are off on the hub
 }
 
 type sessionRow struct {

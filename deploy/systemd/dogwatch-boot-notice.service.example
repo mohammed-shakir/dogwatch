@@ -1,0 +1,21 @@
+[Unit]
+Description=dogwatch: tell the phones the Pi restarted
+# Runs before unlock, with only the push key and the phones' push addresses,
+# which live outside the encrypted container.
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+# Started as soon as docker runs, so nothing waits for the pushes.
+Type=exec
+ExecStart=/usr/bin/docker run --rm --pull never --name dogwatch-boot-notice \
+  --network host --read-only --user 10001:10001 --cap-drop ALL \
+  --security-opt no-new-privileges --memory 64m --cpus 0.5 --pids-limit 32 \
+  --log-driver none --volume /var/lib/dogwatch/push:/push:ro \
+  dogwatch-hub:current boot-notice
+# The hub gives up after 19 minutes on its own and reports what it missed.
+RuntimeMaxSec=20min
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

@@ -23,7 +23,7 @@ func TestServeStartsAndStops(t *testing.T) {
 	defer st.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, st) }()
+	go func() { done <- Serve(ctx, ln, st, Push{}) }()
 
 	if err := CheckHealth(context.Background(), "http://"+ln.Addr().String()+"/healthz"); err != nil {
 		t.Fatalf("health check on a running hub: %v", err)

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"dogwatch/hub/internal/store"
@@ -14,20 +15,23 @@ import (
 )
 
 // Serve runs the hub on ln until ctx is cancelled, then shuts down gracefully.
-func Serve(ctx context.Context, ln net.Listener, st *store.Store) error {
-	jobsDone := make(chan struct{})
+func Serve(ctx context.Context, ln net.Listener, st *store.Store, p Push) error {
+	var background sync.WaitGroup
 	jobsCtx, stopJobs := context.WithCancel(ctx)
-	go func() {
-		defer close(jobsDone)
-		(&jobs{st: st, now: time.Now}).run(jobsCtx)
-	}()
+	background.Go(func() { (&jobs{st: st, now: time.Now}).run(jobsCtx) })
+	cfg := web.Config{Store: st}
+	if p.Sender != nil {
+		addresses := newAddressFile(st, p.Dir)
+		background.Go(func() { addresses.run(jobsCtx) })
+		cfg.Push, cfg.PushChanged = p.Sender, addresses.changed
+	}
 	defer func() {
 		stopJobs()
-		<-jobsDone
+		background.Wait()
 	}()
 
 	srv := &http.Server{
-		Handler:           web.New(web.Config{Store: st}),
+		Handler:           web.New(cfg),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

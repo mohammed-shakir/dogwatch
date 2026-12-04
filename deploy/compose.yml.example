@@ -55,6 +55,9 @@ services:
     volumes:
       # Database, raw messages, and backups, owned by 10001.
       - ./hub/data:/data
+      # Outside the encrypted container, owned by 10001: the push key and the
+      # phones' push addresses, so the restart notice can go out before unlock.
+      - /var/lib/dogwatch/push:/push
     cpus: 0.5
     mem_limit: 160m
     pids_limit: 64

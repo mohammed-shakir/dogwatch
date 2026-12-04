@@ -20,6 +20,15 @@ start_stack() {
   fi
 }
 
+# Tells both phones, after a real unlock only. A failed notice doesn't undo
+# the unlock.
+unlock_notice() {
+  if [ -f "$mnt/compose.yml" ]; then
+    docker compose -f "$mnt/compose.yml" exec -T hub /hub unlock-notice </dev/null ||
+      echo "dogwatch-unlock: the unlock notice failed; the stack is up" >&2
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run it with sudo"
 [ -t 0 ] || die "run it in an interactive terminal (ssh -t), so you can type the passphrase"
 
@@ -39,3 +48,4 @@ if ! mount -o nodev,nosuid,noatime "/dev/mapper/$name" "$mnt"; then
 fi
 echo "Unlocked: $mnt is mounted."
 start_stack
+unlock_notice

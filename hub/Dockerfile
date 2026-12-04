@@ -8,6 +8,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
   CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /out/hub ./cmd/hub
 
 FROM scratch
+# Root certificates from the pinned builder, for HTTPS to the push services.
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /out/hub /hub
 USER 10001:10001
 ENTRYPOINT ["/hub"]

@@ -2,7 +2,9 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"dogwatch/hub/internal/password"
@@ -13,6 +15,30 @@ import (
 var notices = map[string]string{
 	"revoked":  "The session was logged out.",
 	"password": "Your password was changed, and your other sessions were logged out.",
+	"pushoff":  "Notifications are off on this device.",
+}
+
+// doneMessage turns the query after a redirect into a notice or an error.
+// Test pushes add numbers; everything else is a fixed text.
+func doneMessage(q url.Values, errMsg string) (notice, err string) {
+	switch q.Get("done") {
+	case "test":
+		ms, _ := strconv.Atoi(q.Get("ms"))
+		return fmt.Sprintf("Test sent. The push service accepted it in %d ms.", ms), errMsg
+	case "testfailed":
+		if errMsg != "" {
+			return "", errMsg
+		}
+		switch status, _ := strconv.Atoi(q.Get("status")); status {
+		case 0:
+			return "", "The test push failed: the push service couldn't be reached."
+		case http.StatusNotFound, http.StatusGone:
+			return "", "The test push failed: that device no longer accepts notifications, so they are off for it."
+		default:
+			return "", fmt.Sprintf("The test push failed: the push service answered %d.", status)
+		}
+	}
+	return notices[q.Get("done")], errMsg
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request, a auth) {
@@ -25,10 +51,16 @@ func (s *server) renderSettings(w http.ResponseWriter, r *http.Request, a auth, 
 		s.fail(w, err)
 		return
 	}
-	p := page{Title: "Settings", Nav: "settings", User: &a.user, Error: errMsg,
-		Notice: notices[r.URL.Query().Get("done")], MinLength: password.MinLength}
+	p := page{Title: "Settings", Nav: "settings", User: &a.user, Error: errMsg, MinLength: password.MinLength}
+	p.Notice, p.Error = doneMessage(r.URL.Query(), errMsg)
 	for _, se := range sessions {
 		p.Sessions = append(p.Sessions, sessionRow{se, se.ID == a.session.ID})
+	}
+	if s.push != nil {
+		if p.Push, err = s.pushView(r, a); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	s.render(w, status, "settings", p)
 }
@@ -48,6 +80,7 @@ func (s *server) revoke(w http.ResponseWriter, r *http.Request, a auth) {
 		s.fail(w, err)
 		return
 	}
+	s.changed()
 	if id == a.session.ID {
 		setCookie(w, "", -1)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -105,6 +138,7 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, a auth) 
 		s.fail(w, err)
 		return
 	}
+	s.changed()
 	http.Redirect(w, r, "/settings?done=password", http.StatusSeeOther)
 }
 

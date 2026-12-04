@@ -1,5 +1,32 @@
 {{define "content"}}
 <h1>Settings</h1>
+<section id="push" {{with .Push}}data-key="{{.Key}}"{{end}}>
+  <h2>Notifications</h2>
+  {{- with .Push}}
+  {{- if .On}}
+  <p>Notifications are on for this device.</p>
+  <form method="post" action="/settings/push/off"><button type="submit" class="secondary">Turn off on this device</button></form>
+  {{- else}}
+  <p class="push-note" hidden></p>
+  <button type="button" class="push-on" hidden>Turn on notifications on this device</button>
+  {{- end}}
+  <ul class="sessions">
+    {{- range .Devices}}
+    <li>
+      <div>
+        <strong>{{or .Device "A removed session"}}</strong>{{if .Current}} <span class="tag">this device</span>{{end}}
+        <small>On since {{when .CreatedAt}}{{if not .LastOKAt.IsZero}} · last sent {{when .LastOKAt}}{{end}}{{if .Failures}} · {{.Failures}} failed{{end}}</small>
+      </div>
+      <form method="post" action="/settings/push/{{.ID}}/test"><button type="submit" class="secondary">Send test</button></form>
+    </li>
+    {{- else}}
+    <li>None of your devices has notifications on.</li>
+    {{- end}}
+  </ul>
+  {{- else}}
+  <p>Notifications are not set up on the hub.</p>
+  {{- end}}
+</section>
 <section>
   <h2>Sessions</h2>
   <p>Logged in as {{.User.DisplayName}} ({{.User.Username}}).</p>

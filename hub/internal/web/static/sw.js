@@ -43,3 +43,37 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// Every push is shown; iPhones stop delivering to an app that doesn't.
+self.addEventListener("push", (event) => {
+  let m = {};
+  try {
+    m = event.data ? event.data.json() : {};
+  } catch {
+    // Shown with the defaults below.
+  }
+  event.waitUntil(
+    self.registration.showNotification(m.title || "dogwatch", {
+      body: m.body || "",
+      icon: "/static/icon-192.png",
+      data: { url: m.url || "/" },
+    }),
+  );
+});
+
+// A tap opens the page the push links to, in the app if it shows it already.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/", location.origin);
+  if (url.origin !== location.origin) {
+    return;
+  }
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((list) => {
+        const open = list.find((c) => c.url === url.href && "focus" in c);
+        return open ? open.focus() : self.clients.openWindow(url.href);
+      }),
+  );
+});

@@ -242,6 +242,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request, a auth) {
 		s.fail(w, err)
 		return
 	}
+	s.changed()
 	setCookie(w, "", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
