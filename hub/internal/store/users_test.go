@@ -72,8 +72,8 @@ func TestUsersAndSessions(t *testing.T) {
 
 	// A new password ends the other sessions, not the one that changed it.
 	third, _ := st.CreateSession(ctx, later, alice, hash32(4), "Tablet", expires)
-	if err := st.SetPassword(ctx, later, alice, "$argon2id$new", third); err != nil {
-		t.Fatal(err)
+	if n, err := st.SetPassword(ctx, later, alice, "$argon2id$new", third, "password_changed"); err != nil || n != 1 {
+		t.Fatalf("SetPassword ended %d sessions, %v; want the laptop's only", n, err)
 	}
 	if _, _, err := st.SessionByToken(ctx, hash32(2), later); !errors.Is(err, ErrNotFound) {
 		t.Error("the laptop survived a password change")
@@ -91,6 +91,14 @@ func TestUsersAndSessions(t *testing.T) {
 		t.Errorf("hash after SetPassword: %q", h)
 	}
 
+	// From the command line no session is kept.
+	if n, err := st.SetPassword(ctx, later, alice, "$argon2id$reset", 0, "password_reset"); err != nil || n != 1 {
+		t.Fatalf("a reset ended %d sessions, %v; want the tablet's", n, err)
+	}
+	if list, _ := st.Sessions(ctx, alice, later); len(list) != 0 {
+		t.Errorf("sessions left after a reset: %+v", list)
+	}
+
 	exec(t, st, "UPDATE user SET disabled_at = 1 WHERE id = ?", bob)
 	if _, _, err := st.SessionByToken(ctx, hash32(3), later); !errors.Is(err, ErrNotFound) {
 		t.Error("a disabled account's session still works")
@@ -99,7 +107,7 @@ func TestUsersAndSessions(t *testing.T) {
 		t.Error("a disabled account can still log in")
 	}
 
-	for kind, want := range map[string]int{"user_added": 2, "login": 4, "session_revoked": 1, "password_changed": 1} {
+	for kind, want := range map[string]int{"user_added": 2, "login": 4, "session_revoked": 1, "password_changed": 1, "password_reset": 1} {
 		if n := count(t, st, "SELECT count(*) FROM system_event WHERE kind = ? AND user_id IS NOT NULL", kind); n != want {
 			t.Errorf("%d %s events, want %d", n, kind, want)
 		}

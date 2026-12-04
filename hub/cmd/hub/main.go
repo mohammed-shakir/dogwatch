@@ -26,7 +26,10 @@ commands:
   healthcheck       exit 0 if the local hub answers /healthz
   backup            back up the database now, next to a running hub
   restore <backup>  replace the database with a backup; the hub must be stopped
-  user add <name>   add an account; the password is read from standard input`
+  user add <name>   add an account; the password is read from standard input
+  user passwd <name>
+                    set a new password from standard input and end the
+                    account's sessions`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -134,17 +137,27 @@ func restore(args []string) error {
 
 var validUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
 
-// user adds an account. The password comes from standard input, so it is
-// typed at a hidden prompt and never appears in a command line.
+// user manages accounts. Passwords come from standard input, so they are
+// typed at a hidden prompt and never appear in a command line.
 func user(args []string) error {
-	const use = "usage: hub user add [-data DIR] [-name DISPLAY_NAME] USERNAME < password"
-	if len(args) == 0 || args[0] != "add" {
-		return errors.New(use)
+	const use = "usage: hub user add [-data DIR] [-name DISPLAY_NAME] USERNAME < password\n" +
+		"       hub user passwd [-data DIR] USERNAME < password"
+	if len(args) > 0 {
+		switch args[0] {
+		case "add":
+			return userAdd(args[1:], use)
+		case "passwd":
+			return userPasswd(args[1:], use)
+		}
 	}
+	return errors.New(use)
+}
+
+func userAdd(args []string, use string) error {
 	fs := flag.NewFlagSet("user add", flag.ContinueOnError)
 	data := dataFlag(fs)
 	name := fs.String("name", "", "display name (default: the username)")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -158,11 +171,8 @@ func user(args []string) error {
 	if display == "" {
 		display = username
 	}
-	pw, err := password.Read(os.Stdin)
+	pw, err := readPassword()
 	if err != nil {
-		return err
-	}
-	if err := password.Check(pw); err != nil {
 		return err
 	}
 	ctx := context.Background()
@@ -171,15 +181,69 @@ func user(args []string) error {
 		return err
 	}
 	defer st.Close()
-	start := time.Now()
-	hash, err := password.Hash(pw, password.Default)
+	hash, took, err := hashPassword(pw)
 	if err != nil {
 		return err
 	}
-	took := time.Since(start)
 	if _, err := st.CreateUser(ctx, time.Now(), username, display, hash); err != nil {
 		return err
 	}
 	fmt.Printf("added %s; hashing the password took %.2f s\n", username, took.Seconds())
 	return nil
+}
+
+// userPasswd sets a new password and ends every session of the account, for
+// a forgotten password or a lost phone.
+func userPasswd(args []string, use string) error {
+	fs := flag.NewFlagSet("user passwd", flag.ContinueOnError)
+	data := dataFlag(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New(use)
+	}
+	username := strings.ToLower(fs.Arg(0))
+	pw, err := readPassword()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, *data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	u, _, err := st.UserByName(ctx, username)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("there is no account %q", username)
+	}
+	if err != nil {
+		return err
+	}
+	hash, took, err := hashPassword(pw)
+	if err != nil {
+		return err
+	}
+	ended, err := st.SetPassword(ctx, time.Now(), u.ID, hash, 0, "password_reset")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("changed the password of %s and ended %d sessions; hashing the password took %.2f s\n",
+		username, ended, took.Seconds())
+	return nil
+}
+
+func readPassword() (string, error) {
+	pw, err := password.Read(os.Stdin)
+	if err != nil {
+		return "", err
+	}
+	return pw, password.Check(pw)
+}
+
+func hashPassword(pw string) (string, time.Duration, error) {
+	start := time.Now()
+	hash, err := password.Hash(pw, password.Default)
+	return hash, time.Since(start), err
 }

@@ -88,24 +88,26 @@ func (s *Store) user(ctx context.Context, where string, arg any) (User, string, 
 }
 
 // SetPassword replaces a password and revokes every other session of the
-// account, along with their push addresses.
-func (s *Store) SetPassword(ctx context.Context, at time.Time, userID int64, hash string, keepSession int64) error {
+// account, along with their push addresses; keepSession 0 revokes them all.
+// kind is the event to record. It returns how many sessions it ended.
+func (s *Store) SetPassword(ctx context.Context, at time.Time, userID int64, hash string, keepSession int64, kind string) (int64, error) {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, "UPDATE user SET password_hash = ?, password_changed_at = ? WHERE id = ?",
 		hash, at.UnixMilli(), userID); err != nil {
-		return err
+		return 0, err
 	}
-	if err := revoke(ctx, tx, at, "user_id = ? AND id != ?", userID, keepSession); err != nil {
-		return err
+	n, err := revoke(ctx, tx, at, "user_id = ? AND id != ?", userID, keepSession)
+	if err != nil {
+		return 0, err
 	}
-	if err := addEvent(ctx, tx, at, userID, "password_changed", ""); err != nil {
-		return err
+	if err := addEvent(ctx, tx, at, userID, kind, ""); err != nil {
+		return 0, err
 	}
-	return tx.Commit()
+	return n, tx.Commit()
 }
 
 // Rehash stores a hash made with new parameters for an unchanged password.
@@ -195,7 +197,7 @@ func (s *Store) RevokeSession(ctx context.Context, at time.Time, userID, session
 	if err != nil {
 		return err
 	}
-	if err := revoke(ctx, tx, at, "id = ?", sessionID); err != nil {
+	if _, err := revoke(ctx, tx, at, "id = ?", sessionID); err != nil {
 		return err
 	}
 	if err := addEvent(ctx, tx, at, userID, kind, device); err != nil {
@@ -204,12 +206,17 @@ func (s *Store) RevokeSession(ctx context.Context, at time.Time, userID, session
 	return tx.Commit()
 }
 
-func revoke(ctx context.Context, tx *sql.Tx, at time.Time, where string, args ...any) error {
+// revoke ends the live sessions that match where and disables their push
+// addresses. It returns how many sessions it ended.
+func revoke(ctx context.Context, tx *sql.Tx, at time.Time, where string, args ...any) (int64, error) {
 	ms := at.UnixMilli()
 	if _, err := tx.ExecContext(ctx, `UPDATE push_subscription SET disabled_at = ? WHERE disabled_at IS NULL AND login_session_id IN
 		(SELECT id FROM login_session WHERE revoked_at IS NULL AND `+where+`)`, append([]any{ms}, args...)...); err != nil {
-		return err
+		return 0, err
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE login_session SET revoked_at = ? WHERE revoked_at IS NULL AND "+where, append([]any{ms}, args...)...)
-	return err
+	res, err := tx.ExecContext(ctx, "UPDATE login_session SET revoked_at = ? WHERE revoked_at IS NULL AND "+where, append([]any{ms}, args...)...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

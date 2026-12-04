@@ -101,7 +101,7 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, a auth) 
 		s.busy(w, err)
 		return
 	}
-	if err := s.st.SetPassword(r.Context(), now, a.user.ID, h, a.session.ID); err != nil {
+	if _, err := s.st.SetPassword(r.Context(), now, a.user.ID, h, a.session.ID, "password_changed"); err != nil {
 		s.fail(w, err)
 		return
 	}
