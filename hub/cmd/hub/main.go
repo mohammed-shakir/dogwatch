@@ -12,10 +12,12 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 	_ "time/tzdata" // the image has no zoneinfo; TZ sets the local day
 
 	"dogwatch/hub/internal/app"
+	"dogwatch/hub/internal/frigate"
 	"dogwatch/hub/internal/password"
 	"dogwatch/hub/internal/push"
 	"dogwatch/hub/internal/store"
@@ -32,6 +34,8 @@ commands:
   user passwd <name>
                     set a new password from standard input and end the
                     account's sessions
+  camera list|add|set
+                    show or change the camera registry
   push init         create the push key, once
   boot-notice       tell the phones the Pi restarted; runs at boot, before unlock
   unlock-notice     tell the phones the container is unlocked`
@@ -53,6 +57,8 @@ func main() {
 		err = restore(args)
 	case "user":
 		err = user(args)
+	case "camera":
+		err = camera(args)
 	case "push":
 		err = pushInit(args)
 	case "boot-notice":
@@ -329,4 +335,112 @@ func hashPassword(pw string) (string, time.Duration, error) {
 	start := time.Now()
 	hash, err := password.Hash(pw, password.Default)
 	return hash, time.Since(start), err
+}
+
+// camera shows and changes the camera registry. Frigate's config defines the
+// cameras; the registry adds how the app names and orders them.
+func camera(args []string) error {
+	const use = "usage: hub camera list [-data DIR]\n" +
+		"       hub camera add [-data DIR] -room ROOM [-name NAME] [-stream STREAM] [-sort N] [-status STATUS] KEY\n" +
+		"       hub camera set [-data DIR] [-room ROOM] [-name NAME] [-stream STREAM] [-sort N] [-status STATUS] KEY\n" +
+		"KEY is the camera's name in Frigate's config. STATUS is planned, active, or retired; add makes it planned."
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	fs := flag.NewFlagSet("camera "+args[0], flag.ContinueOnError)
+	data := dataFlag(fs)
+	room := fs.String("room", "", "the room it watches")
+	name := fs.String("name", "", "the name the app shows (default: the room)")
+	stream := fs.String("stream", "", "go2rtc's name for its live stream (default: the key)")
+	sort := fs.Int64("sort", 0, "position in the app (default: after the others)")
+	status := fs.String("status", "planned", "planned, active, or retired")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	open := func() (*store.Store, error) { return store.Open(ctx, *data) }
+	switch {
+	case args[0] == "list" && fs.NArg() == 0:
+		st, err := open()
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		return printCameras(ctx, st)
+	case args[0] == "add" && fs.NArg() == 1:
+		key := fs.Arg(0)
+		if err := frigate.CheckCameraName(key); err != nil {
+			return err
+		}
+		c := store.Camera{Key: key, Room: strings.TrimSpace(*room), Name: strings.TrimSpace(*name),
+			Stream: *stream, Sort: *sort, Status: *status}
+		if c.Room == "" {
+			return errors.New("-room is required")
+		}
+		if c.Name == "" {
+			c.Name = c.Room
+		}
+		if c.Stream == "" {
+			c.Stream = key
+		}
+		st, err := open()
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		if _, err := st.AddCamera(ctx, time.Now(), c); err != nil {
+			return err
+		}
+		return printCameras(ctx, st)
+	case args[0] == "set" && fs.NArg() == 1:
+		var ch store.CameraChange
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "room":
+				ch.Room = room
+			case "name":
+				ch.Name = name
+			case "stream":
+				ch.Stream = stream
+			case "sort":
+				ch.Sort = sort
+			case "status":
+				ch.Status = status
+			}
+		})
+		for _, v := range []*string{ch.Room, ch.Name, ch.Stream} {
+			if v != nil && strings.TrimSpace(*v) == "" {
+				return errors.New("a room, name, or stream can't be empty")
+			}
+		}
+		st, err := open()
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		if _, err := st.UpdateCamera(ctx, time.Now(), fs.Arg(0), ch); errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("there is no camera %q", fs.Arg(0))
+		} else if err != nil {
+			return err
+		}
+		return printCameras(ctx, st)
+	}
+	return errors.New(use)
+}
+
+func printCameras(ctx context.Context, st *store.Store) error {
+	cams, err := st.Cameras(ctx)
+	if err != nil {
+		return err
+	}
+	if len(cams) == 0 {
+		fmt.Println("no cameras")
+		return nil
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "SORT\tKEY\tNAME\tROOM\tSTATUS\tSTREAM")
+	for _, c := range cams {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", c.Sort, c.Key, c.Name, c.Room, c.Status, c.Stream)
+	}
+	return w.Flush()
 }
