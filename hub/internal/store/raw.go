@@ -290,6 +290,9 @@ func ReadRawMessages(ctx context.Context, path string, fn func(RawMessage) error
 }
 
 func pack(p []byte) ([]byte, bool, error) {
+	if p == nil {
+		p = []byte{} // the driver stores nil as NULL
+	}
 	if len(p) <= compressAbove {
 		return p, false, nil
 	}

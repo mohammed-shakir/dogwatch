@@ -28,6 +28,9 @@ func TestRawWriteAndRead(t *testing.T) {
 		{ReceivedAt: beforeMidnight, Topic: "frigate/available", Retained: true, Payload: []byte("online")},
 		{ReceivedAt: afterMidnight, Camera: "cam2", Topic: "frigate/cam2/audio/bark", Payload: []byte("ON")},
 		{ReceivedAt: afterMidnight, Camera: "cam2", Topic: "frigate/cam2/test", Payload: noise},
+		// An empty retained message clears the topic's retained value.
+		{ReceivedAt: afterMidnight, Camera: "cam2", Topic: "frigate/cam2/cleared", Retained: true, Payload: []byte{}},
+		{ReceivedAt: afterMidnight, Camera: "cam2", Topic: "frigate/cam2/cleared", Retained: true},
 	}
 	levels := []AudioLevel{{At: afterMidnight, Camera: "cam2", DBFS: -42.06}}
 	if err := r.Write(ctx, msgs, levels); err != nil {
@@ -66,7 +69,7 @@ func TestRawWriteAndRead(t *testing.T) {
 		rows.Scan(&c)
 		compressed = append(compressed, c)
 	}
-	if !slices.Equal(compressed, []bool{false, false}) {
+	if !slices.Equal(compressed, []bool{false, false, false, false}) {
 		t.Errorf("small or incompressible payloads compressed: %v", compressed)
 	}
 	db2, _ := sql.Open("sqlite", dsn(r.path("2000-01-03"), "mode=ro"))
