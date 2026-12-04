@@ -1,0 +1,9 @@
+user frigate
+topic readwrite frigate/#
+
+# The hub reads everything Frigate publishes, and may send only two commands:
+# switch the profile, and ask Frigate to republish its state.
+user hub
+topic read frigate/#
+topic write frigate/profile/set
+topic write frigate/onConnect

@@ -1,0 +1,80 @@
+mqtt:
+  host: mosquitto
+  user: frigate
+  # Frigate reads it from the secret /run/secrets/FRIGATE_MQTT_PASSWORD.
+  password: "{FRIGATE_MQTT_PASSWORD}"
+
+# Frigate logs camera names, profile switches, and events at info level, which
+# container logs must not hold. Its logging driver is none as well.
+logger:
+  default: warning
+
+detectors:
+  cpu1:
+    type: cpu
+
+telemetry:
+  version_check: false
+
+# The dog, and cats, which the model sometimes takes him for. The default
+# tracks people.
+objects:
+  track:
+    - dog
+    - cat
+
+# Barking, howling, and whining only. The default also listens for speech and
+# yelling, which would turn conversations into events with recordings. Every
+# camera needs an input with the audio role.
+audio:
+  enabled: true
+  listen:
+    - bark
+    - howl
+    - whimper_dog
+
+# Recording must be on in the base config, because a profile can't turn it on
+# later. Only alerts and detections are kept, for 3 days, with every segment of
+# the pre-roll ("motion" can drop a quiet one).
+record:
+  enabled: true
+  continuous:
+    days: 0
+  motion:
+    days: 0
+  alerts:
+    pre_capture: 5
+    post_capture: 5
+    retain:
+      days: 3
+      mode: all
+  detections:
+    pre_capture: 5
+    post_capture: 5
+    retain:
+      days: 3
+      mode: all
+
+snapshots:
+  enabled: true
+  retain:
+    default: 3
+
+# Monitoring off switches to this profile, so every camera must turn itself off
+# in it. Quoted, because YAML 1.1 reads a bare off as false.
+profiles:
+  "off":
+    friendly_name: "Off"
+
+# None yet. Each camera, when added, also needs:
+#
+#   <CAMERA_KEY>:
+#     # No snapshot images on MQTT.
+#     mqtt:
+#       enabled: false
+#     profiles:
+#       "off":
+#         enabled: false
+cameras: {}
+
+version: 0.18-0

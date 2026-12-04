@@ -79,6 +79,83 @@ services:
       retries: 3
       start_period: 10s
 
+  mosquitto:
+    image: eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
+    restart: on-failure
+    # No published ports: only Frigate and the hub reach it, on the project network.
+    user: "1883:1883"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # mosquitto.conf, and acl and passwd, which are owned by 1883 with mode 600.
+      - ./mosquitto/config:/mosquitto/config:ro
+      # The image declares these as volumes. tmpfs keeps Docker from creating
+      # them on the card; with persistence off and logs on stdout they stay empty.
+      - type: tmpfs
+        target: /mosquitto/data
+        tmpfs:
+          size: 1m
+      - type: tmpfs
+        target: /mosquitto/log
+        tmpfs:
+          size: 1m
+    cpus: 0.25
+    mem_limit: 32m
+    pids_limit: 16
+    blkio_config:
+      device_write_bps:
+        - path: /dev/mapper/dogwatch
+          rate: 1mb
+        - path: /dev/mmcblk0
+          rate: 1mb
+    logging:
+      driver: local
+      options:
+        max-size: 1m
+        max-file: "3"
+
+  frigate:
+    # Pulled in stage 2, so never pulled again here.
+    image: ghcr.io/blakeblackshear/frigate:0.18.3@sha256:d1a3e0008557bb3f3314d442ecd4ba68e9b16ab7872d64612649f7a6e5156635
+    pull_policy: never
+    restart: on-failure
+    stop_grace_period: 30s
+    # No published ports. Port 5000 is Frigate's API without a login; only the
+    # hub reaches it, on the project network.
+    # Frigate's calculator: 50 MB for logs and cache, plus 25 frames for three
+    # 720p cameras and the two it keeps room for, at 1.6 MB each.
+    shm_size: 250m
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      # Its config, database, and saved profile.
+      - ./frigate/config:/config
+      - ./frigate/media:/media/frigate
+      # Recording segments before Frigate keeps or drops them; the size is from Frigate's docs.
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    secrets:
+      # Frigate reads secrets named FRIGATE_* as config variables.
+      - source: mqtt_frigate_password
+        target: FRIGATE_MQTT_PASSWORD
+    cpus: 3
+    mem_limit: 1800m
+    blkio_config:
+      device_write_bps:
+        - path: /dev/mapper/dogwatch
+          rate: 3mb
+        - path: /dev/mmcblk0
+          rate: 1mb
+    # Its log names cameras and events; Frigate keeps a copy in memory only.
+    logging:
+      driver: none
+
 secrets:
   duckdns_token:
     file: ./secrets/duckdns_token
+  mqtt_frigate_password:
+    file: ./secrets/mqtt_frigate_password

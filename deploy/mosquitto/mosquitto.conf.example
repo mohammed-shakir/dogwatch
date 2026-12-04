@@ -1,0 +1,15 @@
+listener 1883
+
+# Every client logs in, and the access list limits what each may read and write.
+allow_anonymous false
+password_file /mosquitto/config/passwd
+acl_file /mosquitto/config/acl
+
+# Retained messages live in memory only; Frigate republishes them when it reconnects.
+persistence false
+
+# Errors and warnings only, so the log never shows who connected or when.
+log_dest stdout
+log_type error
+log_type warning
+connection_messages false
