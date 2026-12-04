@@ -150,7 +150,7 @@ func TestServeWritesTheAddressFile(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, st, Push{Sender: push.NewSender(keys, nil), Dir: dir}) }()
+	go func() { done <- Serve(ctx, ln, st, Config{Push: Push{Sender: push.NewSender(keys, nil), Dir: dir}}) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if list, _ := push.ReadAddresses(dir); len(list) == 1 {

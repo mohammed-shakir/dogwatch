@@ -8,9 +8,22 @@ import (
 	"testing"
 	"time"
 
+	"dogwatch/hub/internal/frigate"
+	"dogwatch/hub/internal/ingest"
 	"dogwatch/hub/internal/store"
 )
 
+// closedAddr is an address nothing listens on.
+func closedAddr(t *testing.T) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.Close()
+	return ln.Addr().String()
+}
+
+// The hub serves, and stops promptly, while the broker and Frigate are down.
 func TestServeStartsAndStops(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -23,7 +36,9 @@ func TestServeStartsAndStops(t *testing.T) {
 	defer st.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, st, Push{}) }()
+	down := closedAddr(t)
+	cfg := Config{Broker: ingest.Broker{URL: "tcp://" + down}, Frigate: frigate.NewClient("http://"+down, nil)}
+	go func() { done <- Serve(ctx, ln, st, cfg) }()
 
 	if err := CheckHealth(context.Background(), "http://"+ln.Addr().String()+"/healthz"); err != nil {
 		t.Fatalf("health check on a running hub: %v", err)
@@ -48,13 +63,7 @@ func TestCheckHealthFails(t *testing.T) {
 		t.Error("CheckHealth accepted a 503")
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	if err := CheckHealth(context.Background(), "http://"+addr+"/healthz"); err == nil {
+	if err := CheckHealth(context.Background(), "http://"+closedAddr(t)+"/healthz"); err == nil {
 		t.Error("CheckHealth accepted a closed port")
 	}
 }

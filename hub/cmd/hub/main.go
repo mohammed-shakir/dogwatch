@@ -18,6 +18,7 @@ import (
 
 	"dogwatch/hub/internal/app"
 	"dogwatch/hub/internal/frigate"
+	"dogwatch/hub/internal/ingest"
 	"dogwatch/hub/internal/password"
 	"dogwatch/hub/internal/push"
 	"dogwatch/hub/internal/store"
@@ -89,15 +90,30 @@ func serve(args []string) error {
 	listen := fs.String("listen", ":8080", "address to listen on")
 	data := dataFlag(fs)
 	pushDir := pushFlag(fs)
+	broker := fs.String("mqtt", "tcp://mosquitto:1883", "MQTT broker; empty turns recording Frigate's messages off")
+	brokerUser := fs.String("mqtt-user", "hub", "MQTT username")
+	brokerPassword := fs.String("mqtt-password-file", "/run/secrets/mqtt_hub_password", "file holding the MQTT password")
+	frigateURL := fs.String("frigate", "http://frigate:5000", "Frigate's internal API; empty: not used")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	// Without a usable push key the hub still serves, with notifications off.
-	p := app.Push{Dir: *pushDir}
+	cfg := app.Config{Push: app.Push{Dir: *pushDir}}
 	if keys, err := push.LoadKeys(*pushDir); err != nil {
 		slog.Warn("notifications are off", "err", err)
 	} else {
-		p.Sender = push.NewSender(keys, nil)
+		cfg.Push.Sender = push.NewSender(keys, nil)
+	}
+	// Likewise without the broker's password, with recording off.
+	if *broker != "" {
+		if pw, err := os.ReadFile(*brokerPassword); err != nil {
+			slog.Warn("recording Frigate's messages is off", "err", err)
+		} else {
+			cfg.Broker = ingest.Broker{URL: *broker, User: *brokerUser, Password: strings.TrimSpace(string(pw))}
+		}
+	}
+	if *frigateURL != "" {
+		cfg.Frigate = frigate.NewClient(*frigateURL, nil)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -115,7 +131,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	return app.Serve(ctx, ln, st, p)
+	return app.Serve(ctx, ln, st, cfg)
 }
 
 func pushInit(args []string) error {

@@ -10,20 +10,35 @@ import (
 	"sync"
 	"time"
 
+	"dogwatch/hub/internal/frigate"
+	"dogwatch/hub/internal/ingest"
 	"dogwatch/hub/internal/store"
 	"dogwatch/hub/internal/web"
 )
 
+// Config is the hub's setup.
+type Config struct {
+	Push    Push
+	Broker  ingest.Broker   // an empty URL turns recording Frigate's messages off
+	Frigate *frigate.Client // nil: Frigate's config isn't read
+}
+
 // Serve runs the hub on ln until ctx is cancelled, then shuts down gracefully.
-func Serve(ctx context.Context, ln net.Listener, st *store.Store, p Push) error {
+func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) error {
 	var background sync.WaitGroup
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	background.Go(func() { (&jobs{st: st, now: time.Now}).run(jobsCtx) })
 	cfg := web.Config{Store: st}
-	if p.Sender != nil {
+	if p := c.Push; p.Sender != nil {
 		addresses := newAddressFile(st, p.Dir)
 		background.Go(func() { addresses.run(jobsCtx) })
 		cfg.Push, cfg.PushChanged = p.Sender, addresses.changed
+	}
+	if c.Broker.URL != "" {
+		watch := newFrigateWatch(st, c.Frigate)
+		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed})
+		background.Go(func() { watch.in.Run(jobsCtx) })
+		background.Go(func() { watch.run(jobsCtx) })
 	}
 	defer func() {
 		stopJobs()
