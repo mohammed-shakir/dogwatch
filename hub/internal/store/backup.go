@@ -60,7 +60,11 @@ func vacuumInto(ctx context.Context, db *sql.DB, dest string) error {
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+	_, err := db.ExecContext(ctx, "VACUUM INTO ?", tmp)
+	if err == nil {
+		err = restrict(tmp)
+	}
+	if err != nil {
 		os.Remove(tmp)
 		return err
 	}

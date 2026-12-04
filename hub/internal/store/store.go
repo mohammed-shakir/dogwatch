@@ -54,6 +54,12 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	if err == nil {
 		err = migrate(ctx, w, ms, s.backupBeforeMigration)
 	}
+	if err == nil {
+		// Also covers files from before the hub restricted them.
+		var old []string
+		old, err = filepath.Glob(filepath.Join(dir, backupDirName, "*"))
+		err = errors.Join(err, restrict(append(old, path, path+"-wal", path+"-shm")...))
+	}
 	if err != nil {
 		w.Close()
 		return nil, err
@@ -80,6 +86,17 @@ func (s *Store) AddSystemEvent(ctx context.Context, at time.Time, kind, detail s
 	_, err := s.w.ExecContext(ctx,
 		"INSERT INTO system_event (at, kind, detail) VALUES (?, ?, ?)", at.UnixMilli(), kind, detail)
 	return err
+}
+
+// restrict makes files readable by the hub's user only. SQLite creates a
+// database's -wal and -shm files with the database file's mode.
+func restrict(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func dsn(path string, params ...string) string {

@@ -149,6 +149,10 @@ func (r *RawLog) open(ctx context.Context, day string) (*sql.DB, error) {
 	} else if err == nil && v != 1 {
 		err = fmt.Errorf("raw file %s has schema v%d", day, v)
 	}
+	if err == nil {
+		p := r.path(day)
+		err = restrict(p, p+"-wal", p+"-shm")
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
