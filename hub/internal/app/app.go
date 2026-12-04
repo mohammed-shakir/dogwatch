@@ -9,11 +9,23 @@ import (
 	"net/http"
 	"time"
 
+	"dogwatch/hub/internal/store"
 	"dogwatch/hub/internal/web"
 )
 
 // Serve runs the hub on ln until ctx is cancelled, then shuts down gracefully.
-func Serve(ctx context.Context, ln net.Listener) error {
+func Serve(ctx context.Context, ln net.Listener, st *store.Store) error {
+	jobsDone := make(chan struct{})
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	go func() {
+		defer close(jobsDone)
+		(&jobs{st: st, now: time.Now}).run(jobsCtx)
+	}()
+	defer func() {
+		stopJobs()
+		<-jobsDone
+	}()
+
 	srv := &http.Server{
 		Handler:           web.New(),
 		ReadHeaderTimeout: 10 * time.Second,

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"dogwatch/hub/internal/store"
 )
 
 func TestServeStartsAndStops(t *testing.T) {
@@ -14,9 +16,14 @@ func TestServeStartsAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln) }()
+	go func() { done <- Serve(ctx, ln, st) }()
 
 	if err := CheckHealth(context.Background(), "http://"+ln.Addr().String()+"/healthz"); err != nil {
 		t.Fatalf("health check on a running hub: %v", err)

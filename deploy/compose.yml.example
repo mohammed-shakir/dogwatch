@@ -50,6 +50,11 @@ services:
     environment:
       # Below mem_limit, so the Go runtime collects garbage before the kernel kills it.
       GOMEMLIMIT: 128MiB
+      # Local days: one raw message file per day, and the nightly backup.
+      TZ: <TIME_ZONE>
+    volumes:
+      # Database, raw messages, and backups, owned by 10001.
+      - ./hub/data:/data
     cpus: 0.5
     mem_limit: 160m
     pids_limit: 64
