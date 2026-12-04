@@ -18,6 +18,7 @@
       {{- if .User}}
       <nav>
         <a href="/" {{if eq .Nav "live"}}aria-current="page"{{end}}>Live</a>
+        <a href="/health" {{if eq .Nav "health"}}aria-current="page"{{end}}>Health</a>
         <a href="/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>Settings</a>
       </nav>
       {{- end}}

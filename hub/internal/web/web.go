@@ -29,6 +29,7 @@ type Config struct {
 	Password    password.Params  // zero: password.Default
 	Push        *push.Sender     // nil: notifications are off
 	PushChanged func()           // called after push addresses change
+	Health      HealthFunc       // nil: the health page says checks aren't running
 }
 
 type server struct {
@@ -42,6 +43,8 @@ type server struct {
 	dummy    string        // checked for unknown usernames, so they take as long
 	push     *push.Sender
 	changed  func()
+
+	healthReport HealthFunc
 }
 
 func New(cfg Config) http.Handler {
@@ -54,6 +57,8 @@ func New(cfg Config) http.Handler {
 		hashSlot: make(chan struct{}, 1),
 		push:     cfg.Push,
 		changed:  cfg.PushChanged,
+
+		healthReport: cfg.Health,
 	}
 	if s.changed == nil {
 		s.changed = func() {}
@@ -75,6 +80,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.authed(s.logout))
 	mux.HandleFunc("GET /{$}", s.authed(s.home))
+	mux.HandleFunc("GET /health", s.authed(s.health))
 	mux.HandleFunc("GET /settings", s.authed(s.settings))
 	mux.HandleFunc("POST /settings/sessions/{id}/revoke", s.authed(s.revoke))
 	mux.HandleFunc("POST /settings/password", s.authed(s.changePassword))
@@ -108,6 +114,7 @@ type page struct {
 	Sessions  []sessionRow
 	MinLength int
 	Push      *pushView // nil when notifications are off on the hub
+	Health    *Health
 }
 
 type sessionRow struct {
@@ -121,7 +128,7 @@ func parsePages() map[string]*template.Template {
 		"when":   func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"login", "home", "settings"} {
+	for _, name := range []string{"login", "home", "health", "settings"} {
 		pages[name] = template.Must(template.New(name).Funcs(funcs).
 			ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
 	}

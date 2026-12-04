@@ -94,6 +94,8 @@ func serve(args []string) error {
 	brokerUser := fs.String("mqtt-user", "hub", "MQTT username")
 	brokerPassword := fs.String("mqtt-password-file", "/run/secrets/mqtt_hub_password", "file holding the MQTT password")
 	frigateURL := fs.String("frigate", "http://frigate:5000", "Frigate's internal API; empty: not used")
+	origin := fs.String("origin", os.Getenv("APP_ORIGIN"), "the app's address, https://APP_HOST:PORT, for the certificate check; empty: not checked")
+	caddy := fs.String("caddy", "caddy:8443", "where the hub reaches Caddy")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -115,6 +117,7 @@ func serve(args []string) error {
 	if *frigateURL != "" {
 		cfg.Frigate = frigate.NewClient(*frigateURL, nil)
 	}
+	cfg.Site = app.Site{Origin: *origin, Caddy: *caddy}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	release, err := store.Lock(*data)

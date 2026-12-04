@@ -86,6 +86,21 @@ func (w *frigateWatch) refresh(ctx context.Context) {
 	}
 }
 
+// registry is the camera registry as last read.
+func (w *frigateWatch) registry() []store.Camera {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cameras
+}
+
+// snapshot is the registry and Frigate's config as last read, and why the
+// latest read of the config failed.
+func (w *frigateWatch) snapshot() ([]store.Camera, *frigate.Config, time.Time, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cameras, w.cfg, w.cfgAt, w.cfgErr
+}
+
 // sorterFor knows the registry's cameras, and the cameras and zones in
 // Frigate's last config, which the sorter needs because zone topics look like
 // camera topics.

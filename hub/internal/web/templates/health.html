@@ -1,0 +1,42 @@
+{{define "content"}}
+<h1>Health</h1>
+{{- with .Health}}
+{{- if .Warnings}}
+<section>
+  <h2>Warnings</h2>
+  <ul class="warnings">
+    {{- range .Warnings}}
+    <li>{{.}}</li>
+    {{- end}}
+  </ul>
+</section>
+{{- end}}
+<section>
+  <h2>Services</h2>
+  {{template "rows" .Services}}
+</section>
+<section>
+  <h2>Cameras</h2>
+  {{- if .Cameras}}
+  {{template "rows" .Cameras}}
+  {{- else}}
+  <p>The registry has no cameras.</p>
+  {{- end}}
+</section>
+<section>
+  <h2>Pi</h2>
+  {{template "rows" .Pi}}
+</section>
+{{- else}}
+<p>Health checks are not running.</p>
+{{- end}}
+{{end}}
+
+{{define "rows"}}
+<dl class="health">
+  {{- range .}}
+  <dt>{{.Label}}</dt>
+  <dd{{if .Bad}} class="bad"{{end}}>{{.Value}}</dd>
+  {{- end}}
+</dl>
+{{end}}

@@ -21,6 +21,7 @@ type Config struct {
 	Push    Push
 	Broker  ingest.Broker   // an empty URL turns recording Frigate's messages off
 	Frigate *frigate.Client // nil: Frigate's config isn't read
+	Site    Site
 }
 
 // Serve runs the hub on ln until ctx is cancelled, then shuts down gracefully.
@@ -34,12 +35,19 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		background.Go(func() { addresses.run(jobsCtx) })
 		cfg.Push, cfg.PushChanged = p.Sender, addresses.changed
 	}
+	watch := newFrigateWatch(st, c.Frigate)
 	if c.Broker.URL != "" {
-		watch := newFrigateWatch(st, c.Frigate)
 		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed})
 		background.Go(func() { watch.in.Run(jobsCtx) })
-		background.Go(func() { watch.run(jobsCtx) })
 	}
+	background.Go(func() { watch.run(jobsCtx) })
+	var state func() ingest.State
+	if watch.in != nil {
+		state = watch.in.State
+	}
+	mon := newMonitor(st, state, watch, c.Site)
+	background.Go(func() { mon.run(jobsCtx) })
+	cfg.Health = mon.report
 	defer func() {
 		stopJobs()
 		background.Wait()

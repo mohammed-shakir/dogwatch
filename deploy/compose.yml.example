@@ -52,6 +52,8 @@ services:
       GOMEMLIMIT: 128MiB
       # Local days: one raw message file per day, and the nightly backup.
       TZ: <TIME_ZONE>
+      # The health page checks the certificate Caddy serves for this address.
+      APP_ORIGIN: https://<APP_HOST>:8443
     volumes:
       # Database, raw messages, and backups, owned by 10001.
       - ./hub/data:/data

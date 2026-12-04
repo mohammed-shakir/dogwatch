@@ -157,3 +157,23 @@ button.secondary {
   font-size: 0.8rem;
   color: var(--accent);
 }
+
+.health {
+  display: grid;
+  grid-template-columns: minmax(7rem, auto) 1fr;
+  gap: 0.4rem 1rem;
+  margin: 0;
+}
+
+.health dt {
+  color: var(--muted);
+}
+
+.health dd {
+  margin: 0;
+}
+
+.bad,
+.warnings {
+  color: var(--error);
+}
