@@ -77,6 +77,7 @@ type Ingest struct {
 	pending []event // system events to record at the next flush
 	everUp  bool
 	failing bool
+	client  mqtt.Client // nil until Run starts
 }
 
 type received struct {
@@ -151,6 +152,9 @@ func (in *Ingest) Run(ctx context.Context) {
 		SetConnectionLostHandler(in.lost).
 		SetConnectionNotificationHandler(in.notified)
 	client := mqtt.NewClient(opts)
+	in.mu.Lock()
+	in.client = client
+	in.mu.Unlock()
 	client.Connect() // keeps trying in the background
 
 	loopCtx, stopLoop := context.WithCancel(context.Background())
@@ -191,6 +195,25 @@ func (in *Ingest) connected(c mqtt.Client) {
 		}
 		c.Publish(frigate.Prefix+"/onConnect", 0, false, "")
 	}()
+}
+
+// SetProfile asks Frigate to switch to a profile: off, or none for no
+// profile. Frigate answers on its profile state topic, and only if the
+// switch worked. Nothing is queued while the broker is unreachable, so a
+// command can't reach Frigate after the hub has moved on; the caller sends it
+// again.
+func (in *Ingest) SetProfile(profile string) error {
+	in.mu.Lock()
+	c := in.client
+	in.mu.Unlock()
+	if c == nil || !c.IsConnectionOpen() {
+		return errors.New("not connected to the broker")
+	}
+	t := c.Publish(frigate.Prefix+"/profile/set", 0, false, profile)
+	if !t.WaitTimeout(5 * time.Second) {
+		return errors.New("the broker didn't take the command")
+	}
+	return t.Error()
 }
 
 // lost also tells the engine that no camera can be heard until the

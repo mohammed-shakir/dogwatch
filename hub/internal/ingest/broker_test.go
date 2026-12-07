@@ -22,6 +22,7 @@ type fakeBroker struct {
 	subs      map[net.Conn][]string
 	retained  map[string][]byte
 	published []string // topics clients published
+	payloads  []string // and what they published, in the same order
 	connects  int      // successful logins
 	refusals  int
 	changed   chan struct{}
@@ -117,9 +118,11 @@ func (b *fakeBroker) serve(c net.Conn) {
 			topic, rest := readString(body)
 			if qos := header >> 1 & 3; qos > 0 {
 				b.write(c, 0x40, rest[:2])
+				rest = rest[2:]
 			}
 			b.mu.Lock()
 			b.published = append(b.published, topic)
+			b.payloads = append(b.payloads, string(rest))
 			b.mu.Unlock()
 			b.notify()
 		case 12: // PINGREQ

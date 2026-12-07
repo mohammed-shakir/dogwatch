@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,6 +115,9 @@ func TestIngest(t *testing.T) {
 		OnFrigateOnline: func() { online.Add(1) },
 	})
 	in.SetSorter(frigate.NewSorter([]string{"cam1", "cam2"}, map[string]string{"door1": "cam1"}))
+	if err := in.SetProfile("off"); err == nil {
+		t.Error("a command sent before the hub connected")
+	}
 	start(t, in)
 
 	published := func(topic string) int {
@@ -127,6 +131,15 @@ func TestIngest(t *testing.T) {
 		return n
 	}
 	waitFor(t, "the onConnect request", func() bool { return published("frigate/onConnect") == 1 })
+	if err := in.SetProfile("off"); err != nil {
+		t.Errorf("command: %v", err)
+	}
+	waitFor(t, "the command", func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		i := slices.Index(b.published, "frigate/profile/set")
+		return i >= 0 && b.payloads[i] == "off"
+	})
 
 	events := `{"type":"new","before":{"camera":"cam2","label":"dog"},"after":{"camera":"cam2","label":"dog"}}`
 	stats := `{"cameras":{"cam1":{"camera_fps":5.1,"detection_fps":0.4,"skipped_fps":0}},"service":{"uptime":60,"version":"0.18.3-x"}}`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -71,4 +72,28 @@ func (c *Client) get(ctx context.Context, path string, v any) error {
 		return fmt.Errorf("frigate %s: %s", path, res.Status)
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(v)
+}
+
+// ConnectedStreams names the go2rtc streams holding a connection to their
+// source. An idle source is listed with its url alone; a connected one also
+// has the connection's details.
+func (c *Client) ConnectedStreams(ctx context.Context) ([]string, error) {
+	var streams map[string]struct {
+		Producers []map[string]json.RawMessage `json:"producers"`
+	}
+	if err := c.get(ctx, "/api/go2rtc/streams", &streams); err != nil {
+		return nil, err
+	}
+	var out []string
+	for name, s := range streams {
+		for _, p := range s.Producers {
+			delete(p, "url")
+			if len(p) > 0 {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
