@@ -69,6 +69,7 @@ func TestRule(t *testing.T) {
 		{"other cameras are ignored", [][]hit{hits("cam9", 10, 5, 1)}, nil},
 		{"before the session is ignored", [][]hit{hits("cam1", -2, 5, 1)}, []string{"2 cam1 from 0"}},
 		{"out of order counts in its run", [][]hit{{{"cam1", 10}, {"cam1", 12}, {"cam1", 11}}}, []string{"11 cam1 from 10"}},
+		{"an earlier detection starts the run earlier", [][]hit{{{"cam1", 11}, {"cam1", 12}, {"cam1", 10}}}, []string{"10 cam1 from 10"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := decide(defaults, cams, tc.hits...); !slices.Equal(got, tc.want) {

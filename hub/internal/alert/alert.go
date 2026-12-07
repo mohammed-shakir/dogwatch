@@ -70,6 +70,11 @@ func (r *Rule) Heard(camera string, at time.Time) (Decision, bool) {
 	if at.After(ru.last) {
 		ru.last = at
 	}
+	// The engine starts the sound's episode at its earliest detection; the
+	// alert links to the episode that starts within its run.
+	if at.Before(ru.start) {
+		ru.start = at
+	}
 	if ru.decided || time.Duration(ru.hits)*time.Second < r.set.After {
 		return Decision{}, false
 	}
