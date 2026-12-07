@@ -130,7 +130,7 @@ The hub is one process with four parts: ingest, engine, store, and web. The engi
 
 ### Key flows
 
-- **Live view:** the phone reaches Caddy over the VPN, the hub checks the session and passes the stream through from Frigate. It refuses streams while monitoring is off and closes open ones when it turns off. Video is H.264, never transcoded, played with the MSE player on the HTTPS port. iPhones need iOS 17.1 or later.
+- **Live view:** the phone reaches Caddy over the VPN, the hub checks the session and streams the camera's video from Frigate's built-in go2rtc over plain HTTP. It refuses streams while monitoring is off and closes open ones when it turns off. Video is H.264, never transcoded, played with the MSE player on the HTTPS port. iPhones need iOS 17.1 or later.
 - **Alert:** Frigate hears a bark, the hub applies duration and cooldown rules, and an encrypted push goes out. Each person can mute bark alerts for a while; notices about monitoring itself are never muted. Whines and howls are recorded but don't alert. Tapping it opens the event with its snapshot and clip.
 - **Monitoring off:** the hub switches a Frigate profile that disables all cameras, confirms each one reports disabled and no stream is connected, logs the period as "no data", and notifies both phones. If a camera ever runs while monitoring is off, the hub turns it off again, and after a restart or unlock, monitoring returns to its last state.
 - **Boot:** existing services start on their own, a boot task pushes a restart notice, either user unlocks the container over SSH, and the stack starts. The unlock script sends the unlock notice, because the hub can't tell an unlock from a restart. The container is never opened during boot, so boot can't wait on a passphrase. Its empty mount point is write-protected, so nothing lands on the card unencrypted while it's locked, and containers keep their data only in bind mounts inside it.
@@ -152,8 +152,8 @@ Nothing in the hub is specific to the Tapo C100. Any camera that passes the acce
 ### Protecting existing services
 
 - Every container has CPU, memory, and disk-write caps, because unthrottled writes to an SD card can stall DNS. Writes into the encrypted container are capped on its decrypted device, because a cap on the card doesn't see them. Frigate starts at 3 of 4 cores and 1.8 GB.
-- Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, 8443, published only on the Pi's LAN address. Only that port is open on the LAN and VPN.
-- Container logs have size limits, so they cannot fill the card. Frigate's container logs are off, because its web server logs every request; its own logs stay in memory.
+- Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, 8443, published only on the Pi's LAN address. Only that port is open on the LAN and VPN. Caddy shares a network only with the hub, so the front door can't reach Frigate, go2rtc, or the broker.
+- Container logs have size limits, so they cannot fill the card. Frigate's container logs are off, because its web server logs every request; its own logs stay in memory. Caddy logs only its start-up and certificate messages, never requests.
 - Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras and Birdseye off.
 
 Left out on purpose: Home Assistant, Frigate's AI extras, WebRTC, a separate database server, and Frigate's own notifications.
