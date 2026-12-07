@@ -1,6 +1,13 @@
 {
 	# Pi-hole keeps ports 80 and 443, so there is no HTTP listener to redirect from.
 	auto_https disable_redirects
+
+	# Start-up and certificate messages only. These loggers write a line per
+	# request or connection they handle, with the phone's address and the time,
+	# such as each closed stream, which would show when someone watched.
+	log default {
+		exclude http.handlers http.log http.stdlib
+	}
 }
 
 <APP_HOST>:8443 {
