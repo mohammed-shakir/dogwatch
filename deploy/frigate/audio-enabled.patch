@@ -1,0 +1,13 @@
+Frigate 0.18.3: start audio detection for a camera enabled after Frigate started.
+Upstream fix: https://github.com/blakeblackshear/frigate/pull/24806
+
+--- a/frigate/events/audio.py
++++ b/frigate/events/audio.py
+@@ -131,6 +131,7 @@
+             [
+                 CameraConfigUpdateEnum.add,
+                 CameraConfigUpdateEnum.audio,
++                CameraConfigUpdateEnum.enabled,
+                 CameraConfigUpdateEnum.ffmpeg,
+                 CameraConfigUpdateEnum.remove,
+             ],

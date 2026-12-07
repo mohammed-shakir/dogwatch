@@ -147,6 +147,10 @@ services:
       # Its config, database, and saved profile.
       - ./frigate/config:/config
       - ./frigate/media:/media/frigate
+      # audio.py from the image pinned above (sha256:d1a3e000…) with
+      # frigate/audio-enabled.patch applied. Rebuild it from any other image,
+      # and drop it at the first upgrade to a release that includes the fix.
+      - ./frigate/patched/audio.py:/opt/frigate/frigate/events/audio.py:ro
       # Recording segments before Frigate keeps or drops them; the size is from Frigate's docs.
       - type: tmpfs
         target: /tmp/cache
