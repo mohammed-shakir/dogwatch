@@ -143,6 +143,27 @@ services:
         target: /tmp/cache
         tmpfs:
           size: 1000000000
+      # Everything else Frigate and its nginx write would land unencrypted on the
+      # card: Python's temp files, nginx's error log, and the requests and
+      # responses nginx buffers, which can be snapshots and clips. Each counts
+      # against mem_limit only while in use. 128 MB lets a stalled reader fall
+      # about 9 minutes behind on a 2 Mbit/s clip.
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 64m
+      - type: tmpfs
+        target: /usr/local/nginx/logs
+        tmpfs:
+          size: 1m
+      - type: tmpfs
+        target: /usr/local/nginx/proxy_temp
+        tmpfs:
+          size: 128m
+      - type: tmpfs
+        target: /usr/local/nginx/client_body_temp
+        tmpfs:
+          size: 32m
     secrets:
       # Frigate reads secrets named FRIGATE_* as config variables.
       - source: mqtt_frigate_password
