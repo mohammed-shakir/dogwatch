@@ -103,6 +103,15 @@ func (s *Store) WriteActivity(ctx context.Context, changes []ActivityChange, row
 				return err
 			}
 			opened[c.Ref] = id
+			// An alert decided before the engine started its episode.
+			if c.Kind == EpisodeOpened {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE alert SET sound_episode_id = ? WHERE sound_episode_id IS NULL AND kind = ?
+						AND camera_id = (SELECT id FROM camera WHERE key = ?) AND triggered_at >= ?`,
+					id, c.Sound, c.Camera, c.At.UnixMilli()); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

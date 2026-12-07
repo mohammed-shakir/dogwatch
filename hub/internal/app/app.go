@@ -40,6 +40,8 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 	background.Go(func() { notes.run(jobsCtx) })
 	act := newActivity(st)
 	act.outages.notify = notes.send
+	act.alerts = newBarkAlerts(st, c.Push.Sender)
+	background.Go(func() { act.alerts.run(jobsCtx) })
 	background.Go(func() { act.run(jobsCtx) })
 	if c.Broker.URL != "" {
 		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed, Inputs: act.inputs})

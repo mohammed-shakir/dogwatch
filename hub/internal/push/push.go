@@ -56,8 +56,14 @@ type Message struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
 	URL   string `json:"url"`
+	// On the phone, a newer notification with the same tag replaces the one
+	// shown.
+	Tag string `json:"tag,omitempty"`
+	// Where the phone reports that the push arrived.
+	Receipt string `json:"receipt,omitempty"`
 	// At the push service, a newer message with the same topic replaces one
-	// still waiting for a phone that is off. It isn't part of the payload.
+	// still waiting for a phone that is off. It isn't part of the payload,
+	// so the push service reads it: it must say nothing about the home.
 	Topic string `json:"-"`
 }
 

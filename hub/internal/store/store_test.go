@@ -57,8 +57,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 	st := openTest(t)
 	ctx := context.Background()
 
-	if v, _ := userVersion(ctx, st.w); v != 1 {
-		t.Errorf("user_version %d, want 1", v)
+	if v, _ := userVersion(ctx, st.w); v != 2 {
+		t.Errorf("user_version %d, want 2", v)
 	}
 	pragmas := map[string]string{"auto_vacuum": "2", "journal_mode": "wal", "foreign_keys": "1"}
 	for name, want := range pragmas {

@@ -43,7 +43,7 @@ func TestBackup(t *testing.T) {
 	if v := metaValue(t, b); v != "second" {
 		t.Errorf("the backup holds %q, want second", v)
 	}
-	if v, _ := userVersion(ctx, b); v != 1 {
+	if v, _ := userVersion(ctx, b); v != 2 {
 		t.Errorf("the backup holds schema v%d", v)
 	}
 	if day, _ := st.LastBackupDay(); day != "2000-01-03" {

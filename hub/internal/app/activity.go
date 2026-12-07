@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"dogwatch/hub/internal/alert"
 	"dogwatch/hub/internal/engine"
 	"dogwatch/hub/internal/push"
 	"dogwatch/hub/internal/store"
@@ -28,6 +29,9 @@ type activity struct {
 	feed   *liveFeed
 
 	outages outageNotices
+	rule    alert.Rule
+	alerts  *barkAlerts              // nil: alerts are recorded nowhere
+	snap    func(store.SoundEpisode) // takes an episode's snapshot; nil: none
 
 	session int64
 	rooms   map[string]string      // each registered camera's room, by key
@@ -61,11 +65,13 @@ func (a *activity) run(ctx context.Context) {
 		case <-ctx.Done():
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			a.outages.end()
+			a.rule.Stop()
 			a.record(ctx, a.eng.Stop(a.now()))
 			cancel()
 			return
 		case in := <-a.inputs:
 			a.eng.Add(in)
+			a.heard(ctx, in)
 		case cmd := <-a.cmds:
 			cmd(ctx)
 		case <-t.C:
@@ -92,6 +98,7 @@ func (a *activity) start(ctx context.Context, at time.Time, session int64, camer
 		a.rooms[c.Key] = c.Room
 	}
 	a.eng.Start(at, engineSettings(set), cameras)
+	a.rule.Start(at, alertSettings(set), cameras)
 	a.outages.begin(time.Duration(set.Get("outage_notice_after_s"))*time.Second, a.rooms, nil)
 	a.publish()
 	return nil
@@ -101,6 +108,28 @@ func engineSettings(set store.Settings) engine.Settings {
 	sec := func(key string) time.Duration { return time.Duration(set.Get(key)) * time.Second }
 	return engine.Settings{RestAfter: sec("rest_after_s"), WakeAfter: sec("wake_after_s"),
 		HiddenAfter: sec("hidden_after_s"), SoundGap: sec("sound_gap_s")}
+}
+
+func alertSettings(set store.Settings) alert.Settings {
+	sec := func(key string) time.Duration { return time.Duration(set.Get(key)) * time.Second }
+	return alert.Settings{After: sec("bark_alert_s"), Cooldown: sec("bark_cooldown_s"), Gap: sec("sound_gap_s")}
+}
+
+// heard gives the alert rule each bark as it arrives: an alert can't wait
+// for the engine's reorder window.
+func (a *activity) heard(ctx context.Context, in engine.Input) {
+	if in.Kind != engine.SoundHeard || in.Sound != engine.Bark {
+		return
+	}
+	d, ok := a.rule.Heard(in.Camera, in.At)
+	if !ok || a.alerts == nil {
+		return
+	}
+	room := a.rooms[d.Camera]
+	if room == "" {
+		room = d.Camera
+	}
+	a.alerts.raise(ctx, d, room)
 }
 
 // advance moves the engine on to now, and tells of outages that have
@@ -148,9 +177,15 @@ func (a *activity) record(ctx context.Context, cs []engine.Change) {
 		slog.Info("recording activity works again")
 	}
 	a.failing = err != nil
-	if err == nil {
-		a.pending = nil
+	if err != nil {
+		return
 	}
+	for _, c := range a.pending {
+		if id, ok := a.rows[c.Ref]; ok && c.Kind == store.EpisodeOpened && a.snap != nil {
+			a.snap(store.SoundEpisode{ID: id, Camera: c.Camera, Kind: c.Sound, Start: c.At})
+		}
+	}
+	a.pending = nil
 }
 
 // begin starts the engine when monitoring turns on. The cameras that
@@ -178,6 +213,7 @@ func (a *activity) end(ctx context.Context, at time.Time) {
 
 func (a *activity) stopNow(ctx context.Context, at time.Time) {
 	a.outages.end()
+	a.rule.Stop()
 	a.record(ctx, a.eng.Stop(at))
 	a.session = 0
 	a.publish()
