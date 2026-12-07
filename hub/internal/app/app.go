@@ -49,7 +49,7 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 	}
 	mon := newMonitor(st, state, watch, c.Site)
 	background.Go(func() { mon.run(jobsCtx) })
-	cfg.Health = mon.report
+	cfg.Health, cfg.Live = mon.report, act.feed
 	defer func() {
 		stopJobs()
 		background.Wait()
@@ -60,6 +60,8 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	// Live updates stream until the hub shuts down.
+	srv.RegisterOnShutdown(act.feed.close)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	slog.Info("hub started", "addr", ln.Addr().String())

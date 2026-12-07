@@ -30,21 +30,24 @@ type Config struct {
 	Push        *push.Sender     // nil: notifications are off
 	PushChanged func()           // called after push addresses change
 	Health      HealthFunc       // nil: the health page says checks aren't running
+	Live        Live             // nil: monitoring shows as off, without updates
 }
 
 type server struct {
-	st       *store.Store
-	now      func() time.Time
-	params   password.Params
-	pages    map[string]*template.Template
-	accounts *limiter
-	addrs    *limiter
-	hashSlot chan struct{} // one Argon2id hash at a time keeps memory inside the cap
-	dummy    string        // checked for unknown usernames, so they take as long
-	push     *push.Sender
-	changed  func()
+	st        *store.Store
+	now       func() time.Time
+	params    password.Params
+	pages     map[string]*template.Template
+	fragments *template.Template // parts of pages that live updates replace
+	accounts  *limiter
+	addrs     *limiter
+	hashSlot  chan struct{} // one Argon2id hash at a time keeps memory inside the cap
+	dummy     string        // checked for unknown usernames, so they take as long
+	push      *push.Sender
+	changed   func()
 
 	healthReport HealthFunc
+	live         Live
 }
 
 func New(cfg Config) http.Handler {
@@ -59,6 +62,7 @@ func New(cfg Config) http.Handler {
 		changed:  cfg.PushChanged,
 
 		healthReport: cfg.Health,
+		live:         cfg.Live,
 	}
 	if s.changed == nil {
 		s.changed = func() {}
@@ -69,7 +73,7 @@ func New(cfg Config) http.Handler {
 	if s.params == (password.Params{}) {
 		s.params = password.Default
 	}
-	s.pages = parsePages()
+	s.pages, s.fragments = parsePages()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -80,6 +84,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.authed(s.logout))
 	mux.HandleFunc("GET /{$}", s.authed(s.home))
+	mux.HandleFunc("GET /updates", s.authed(s.updates))
 	mux.HandleFunc("GET /health", s.authed(s.health))
 	mux.HandleFunc("GET /settings", s.authed(s.settings))
 	mux.HandleFunc("POST /settings/sessions/{id}/revoke", s.authed(s.revoke))
@@ -115,6 +120,7 @@ type page struct {
 	MinLength int
 	Push      *pushView // nil when notifications are off on the hub
 	Health    *Health
+	Live      LiveView
 }
 
 type sessionRow struct {
@@ -122,17 +128,21 @@ type sessionRow struct {
 	Current bool
 }
 
-func parsePages() map[string]*template.Template {
+func parsePages() (pages map[string]*template.Template, fragments *template.Template) {
 	funcs := template.FuncMap{
-		"static": staticURL,
-		"when":   func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
+		"static":    staticURL,
+		"when":      func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
+		"clock":     func(t time.Time) string { return t.Local().Format("15:04") },
+		"stateName": func(s string) string { return stateNames[s] },
+		"soundName": func(s string) string { return soundNames[s] },
 	}
-	pages := map[string]*template.Template{}
+	pages = map[string]*template.Template{}
 	for _, name := range []string{"login", "home", "health", "settings"} {
 		pages[name] = template.Must(template.New(name).Funcs(funcs).
-			ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
+			ParseFS(templateFiles, "templates/layout.html", "templates/live.html", "templates/"+name+".html"))
 	}
-	return pages
+	fragments = template.Must(template.New("fragments").Funcs(funcs).ParseFS(templateFiles, "templates/live.html"))
+	return pages, fragments
 }
 
 func (s *server) render(w http.ResponseWriter, status int, name string, p page) {
@@ -160,5 +170,5 @@ func (s *server) event(r *http.Request, at time.Time, userID int64, kind, detail
 }
 
 func (s *server) home(w http.ResponseWriter, _ *http.Request, a auth) {
-	s.render(w, http.StatusOK, "home", page{Title: "Live", Nav: "live", User: &a.user})
+	s.render(w, http.StatusOK, "home", page{Title: "Live", Nav: "live", User: &a.user, Live: s.liveView()})
 }

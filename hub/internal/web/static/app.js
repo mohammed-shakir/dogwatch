@@ -13,6 +13,34 @@ if (
   device.value = device.dataset.app;
 }
 
+// The Live screen follows the hub's updates: each replaces an element by id.
+// The first update after connecting is the whole view, so a phone coming
+// back from the background reconnects and is current again.
+if (document.getElementById("live")) {
+  let updates;
+  const connect = () => {
+    updates = new EventSource("/updates");
+    updates.addEventListener("swap", (event) => {
+      const { id, html } = JSON.parse(event.data);
+      const old = document.getElementById(id);
+      if (old) {
+        const t = document.createElement("template");
+        t.innerHTML = html;
+        old.replaceWith(t.content);
+      }
+    });
+  };
+  connect();
+  document.addEventListener("visibilitychange", () => {
+    if (
+      document.visibilityState === "visible" &&
+      updates.readyState === EventSource.CLOSED
+    ) {
+      connect();
+    }
+  });
+}
+
 // Notifications are asked for from a tap, as iPhones require, and only work
 // there in the app opened from the Home Screen.
 const push = document.querySelector("#push[data-key]");

@@ -1,0 +1,23 @@
+{{define "live" -}}
+<section id="live" class="live" aria-live="polite">
+  {{- if not .On}}
+  <p class="state"><strong>Monitoring is off.</strong></p>
+  {{- else if not .State}}
+  <p class="state">
+    <strong>Watching</strong>
+    <span>No state yet.</span>
+  </p>
+  {{- else}}
+  <p class="state">
+    <strong>{{stateName .State}}</strong>
+    <span>{{with .Room}}{{.}} · {{end}}since {{clock .Since}}</span>
+  </p>
+  {{- end}}
+  {{- range .Sounds}}
+  <p class="sound">
+    <strong>{{soundName .Sound}}</strong>
+    <span>{{with .Room}}{{.}} · {{end}}since {{clock .Since}}</span>
+  </p>
+  {{- end}}
+</section>
+{{- end}}

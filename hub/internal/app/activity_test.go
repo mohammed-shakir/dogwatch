@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"dogwatch/hub/internal/engine"
 	"dogwatch/hub/internal/store"
+	"dogwatch/hub/internal/web"
 )
 
 func sec(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
@@ -24,7 +26,7 @@ func newActivityStore(t *testing.T, cameras ...string) (*store.Store, string) {
 	}
 	t.Cleanup(func() { st.Close() })
 	for _, key := range cameras {
-		if _, err := st.AddCamera(ctx, t0, store.Camera{Key: key, Name: key, Room: key, Stream: key, Status: "active"}); err != nil {
+		if _, err := st.AddCamera(ctx, t0, store.Camera{Key: key, Name: key, Room: "Room " + key, Stream: key, Status: "active"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -46,7 +48,7 @@ func stored(t *testing.T, dir string) []string {
 }
 
 // The engine runs with the thresholds in the database, and what it makes is
-// stored as it happens.
+// stored and shown as it happens.
 func TestActivityRecords(t *testing.T) {
 	ctx := context.Background()
 	st, dir := newActivityStore(t, "cam1", "cam2")
@@ -65,8 +67,27 @@ func TestActivityRecords(t *testing.T) {
 	} {
 		a.eng.Add(in)
 	}
+	if v := a.feed.Live(); !v.On || v.State != "" {
+		t.Errorf("Live view at the start: %+v", v)
+	}
+	live, _ := a.feed.Subscribe()
 	for s := 1.0; s <= 90; s++ {
 		a.record(ctx, a.eng.Advance(sec(s)))
+		if s == 35 {
+			want := web.LiveView{On: true, State: "active", Room: "Room cam1", Since: t0,
+				Sounds: []web.LiveSound{{Sound: "bark", Room: "Room cam2", Since: sec(30)}}}
+			select {
+			case v := <-live:
+				if !reflect.DeepEqual(v, want) {
+					t.Errorf("Live view at 35 s: %+v, want %+v", v, want)
+				}
+			default:
+				t.Error("no Live view published by 35 s")
+			}
+		}
+	}
+	if v := a.feed.Live(); v.State != "resting" || v.Room != "Room cam1" || !v.Since.Equal(sec(20)) || len(v.Sounds) != 0 {
+		t.Errorf("Live view at 90 s: %+v", v)
 	}
 	want := []string{"activity active cam1 0-20", "activity resting cam1 20-open", "bark cam2 30-31 n=2"}
 	if got := stored(t, dir); !slices.Equal(got, want) {

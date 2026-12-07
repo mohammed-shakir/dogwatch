@@ -271,7 +271,7 @@ func TestLogin(t *testing.T) {
 	if strings.Contains(sc, "Domain=") {
 		t.Errorf("a __Host- cookie has a domain: %q", sc)
 	}
-	expect(t, "home", h.do(c, "GET", "/", nil), 200, "Live", "No cameras")
+	expect(t, "home", h.do(c, "GET", "/", nil), 200, "Live", "Monitoring is off.")
 	if r := h.do(c, "GET", "/login", nil); r.code != 303 || r.header.Get("Location") != "/" {
 		t.Errorf("login page while logged in: %d", r.code)
 	}
