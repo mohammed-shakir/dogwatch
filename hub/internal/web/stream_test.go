@@ -22,17 +22,23 @@ type fakeStreams struct {
 	closed   int // streams whose Close ran
 	sessions []int64
 	users    []string // user except
+	onOpen   func()   // runs as a stream opens, before Open returns
 }
 
-func (f *fakeStreams) Open(_ context.Context, user, session, camera int64) (*LiveStream, error) {
+func (f *fakeStreams) Open(ctx context.Context, user, session, camera int64) (*LiveStream, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.refuse != nil {
 		return nil, f.refuse
 	}
 	f.opened = append(f.opened, fmt.Sprint(user, session, camera))
+	if f.onOpen != nil {
+		f.onOpen()
+	}
 	pr, pw := io.Pipe()
 	f.writers = append(f.writers, pw)
+	// Like go2rtc's reply, the stream ends with its request.
+	context.AfterFunc(ctx, func() { pr.CloseWithError(ctx.Err()) })
 	var once sync.Once
 	return &LiveStream{Type: `video/mp4; codecs="avc1.640029,mp4a.40.2"`, Body: pr, Close: func() {
 		once.Do(func() {
@@ -191,6 +197,49 @@ func TestLiveStreamEndsWithSession(t *testing.T) {
 	waitFor(t, "the stream to close", func() bool { return streams.closedCount() == 1 })
 	if _, err := io.ReadAll(res.Body); err != nil {
 		t.Errorf("reading to the end: %v", err)
+	}
+}
+
+// A session that ends while its stream opens, too late for the stream to be
+// closed with it, ends the stream all the same.
+func TestLiveStreamSessionEndsWhileOpening(t *testing.T) {
+	streams := &fakeStreams{}
+	h := newHarnessWith(t, Config{Password: cheap, Streams: streams})
+	user := h.addUser("alice", "correct horse battery")
+	c := h.browser()
+	h.mustLogin(c, "alice", "correct horse battery", "Phone")
+	session := sessionID(h, "Phone")
+	streams.onOpen = func() {
+		if err := h.st.RevokeSession(context.Background(), h.clock.now(), user, session, "session_revoked"); err != nil {
+			t.Error(err)
+		}
+	}
+	expect(t, "ended while opening", h.do(c, "GET", "/live/1", nil), http.StatusUnauthorized, "Log in again")
+	waitFor(t, "the stream to close", func() bool { return streams.closedCount() == 1 })
+}
+
+// A failing database neither ends a playing stream nor logs anything; a new
+// stream waits until it works again.
+func TestLiveStreamDatabaseFails(t *testing.T) {
+	defer func(d time.Duration) { streamCheckEvery = d }(streamCheckEvery)
+	streamCheckEvery = 20 * time.Millisecond
+	streams := &fakeStreams{}
+	h := newHarnessWith(t, Config{Password: cheap, Streams: streams})
+	h.addUser("alice", "correct horse battery")
+	c := h.browser()
+	h.mustLogin(c, "alice", "correct horse battery", "Phone")
+	if res := h.watch(c, "/live/1"); res.StatusCode != http.StatusOK {
+		t.Fatal(res.Status)
+	}
+	h.logs.Reset()
+	h.st.Close()
+	time.Sleep(10 * streamCheckEvery)
+	if n := streams.closedCount(); n != 0 {
+		t.Errorf("%d streams closed", n)
+	}
+	expect(t, "a new stream", h.do(c, "GET", "/live/2", nil), http.StatusServiceUnavailable, "Try again")
+	if h.logs.Len() != 0 {
+		t.Errorf("logged:\n%s", h.logs)
 	}
 }
 

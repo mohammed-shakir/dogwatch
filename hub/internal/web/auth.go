@@ -62,8 +62,11 @@ func (s *server) current(w http.ResponseWriter, r *http.Request) (auth, bool) {
 	if err != nil {
 		return auth{}, false
 	}
-	a, ok := s.lookup(r.Context(), c.Value)
-	if !ok {
+	a, err := s.session(r.Context(), c.Value)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			slog.Error("loading a session failed", "err", err)
+		}
 		return auth{}, false
 	}
 	now, se := s.now(), a.session
@@ -79,20 +82,18 @@ func (s *server) current(w http.ResponseWriter, r *http.Request) (auth, bool) {
 	return auth{se, a.user}, true
 }
 
-// lookup finds the live session a cookie's value names, without touching it.
-func (s *server) lookup(ctx context.Context, value string) (auth, bool) {
+// session finds the live session a cookie's value names, without touching
+// it or logging. A value that names none gives store.ErrNotFound.
+func (s *server) session(ctx context.Context, value string) (auth, error) {
 	token, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || len(token) != 32 {
-		return auth{}, false
+		return auth{}, store.ErrNotFound
 	}
 	se, u, err := s.st.SessionByToken(ctx, tokenHash(token), s.now())
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			slog.Error("loading a session failed", "err", err)
-		}
-		return auth{}, false
+		return auth{}, err
 	}
-	return auth{se, u}, true
+	return auth{se, u}, nil
 }
 
 func tokenHash(token []byte) []byte {

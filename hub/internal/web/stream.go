@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"dogwatch/hub/internal/store"
 )
 
 // Streams opens the cameras' live streams and closes them when they must
@@ -59,9 +61,12 @@ func (s *server) liveStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Log in again to watch.", http.StatusUnauthorized)
 		return
 	}
-	a, ok := s.lookup(r.Context(), c.Value)
-	if !ok {
+	a, err := s.session(r.Context(), c.Value)
+	if errors.Is(err, store.ErrNotFound) {
 		http.Error(w, "Log in again to watch.", http.StatusUnauthorized)
+		return
+	} else if err != nil {
+		http.Error(w, "Live video couldn't start. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -84,6 +89,13 @@ func (s *server) liveStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ls.Close()
+	// Logging out, or a session revoked, closes the session's streams. One
+	// that happened while this stream was opening missed it, so the session
+	// is checked again now that the stream is known.
+	if _, err := s.session(r.Context(), c.Value); errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "Log in again to watch.", http.StatusUnauthorized)
+		return
+	}
 
 	stop := make(chan struct{})
 	defer close(stop)
@@ -95,7 +107,10 @@ func (s *server) liveStream(w http.ResponseWriter, r *http.Request) {
 			case <-stop:
 				return
 			case <-t.C:
-				if _, ok := s.lookup(r.Context(), c.Value); !ok {
+				// Only a session that has ended closes the stream. Any other
+				// failure, such as the stream's own end cancelling the
+				// query, waits for the next check.
+				if _, err := s.session(r.Context(), c.Value); errors.Is(err, store.ErrNotFound) {
 					ls.Close()
 					return
 				}
