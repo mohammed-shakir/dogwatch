@@ -2,9 +2,12 @@ package web
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,12 +37,16 @@ func TestLivePage(t *testing.T) {
 		want []string
 	}{
 		{LiveView{}, []string{"Monitoring is off."}},
-		{LiveView{On: true}, []string{"Watching"}},
-		{LiveView{On: true, State: "not_visible", Since: since}, []string{"Not visible", "since " + since.Local().Format("15:04")}},
-		{LiveView{On: true, State: "resting", Room: "Living room", Since: since,
+		{LiveView{Monitoring: "off"}, []string{"Monitoring is off.", `name="to" value="on"`, "Turn monitoring on"}},
+		{LiveView{Monitoring: "turning_on", Problem: "Waiting for Frigate to switch the cameras on."},
+			[]string{"Turning on…", "Waiting for Frigate", `name="to" value="off"`}},
+		{LiveView{Monitoring: "turning_off"}, []string{"Turning off…"}},
+		{LiveView{Monitoring: "on"}, []string{"Watching"}},
+		{LiveView{Monitoring: "on", State: "not_visible", Since: since}, []string{"Not visible", "since " + since.Local().Format("15:04")}},
+		{LiveView{Monitoring: "on", State: "resting", Room: "Living room", Since: since,
 			Sounds: []LiveSound{{Sound: "whine", Room: "Hallway", Since: since}}},
 			[]string{"Resting", "Living room · since", "Whining", "Hallway · since"}},
-		{LiveView{On: true, State: "no_data", Since: since, Down: []string{"Hallway", "Kitchen"}},
+		{LiveView{Monitoring: "on", State: "no_data", Since: since, Down: []string{"Hallway", "Kitchen"}},
 			[]string{"No data", "Not working", "Hallway, Kitchen"}},
 	} {
 		h := newHarnessWith(t, Config{Password: cheap, Live: newFakeLive(c.view)})
@@ -48,6 +55,56 @@ func TestLivePage(t *testing.T) {
 		h.mustLogin(b, "alice", "correct horse battery", "Phone")
 		expect(t, c.want[0], h.do(b, "GET", "/", nil), 200, c.want...)
 	}
+}
+
+// No button while monitoring turns off: there is nothing to switch.
+func TestNoButtonWhileTurningOff(t *testing.T) {
+	h := newHarnessWith(t, Config{Password: cheap, Live: newFakeLive(LiveView{Monitoring: "turning_off"})})
+	h.addUser("alice", "correct horse battery")
+	b := h.browser()
+	h.mustLogin(b, "alice", "correct horse battery", "Phone")
+	if r := h.do(b, "GET", "/", nil); strings.Contains(r.body, `action="/monitoring"`) {
+		t.Error("a switch while turning off")
+	}
+}
+
+func TestSwitchMonitoring(t *testing.T) {
+	type call struct {
+		user int64
+		on   bool
+	}
+	var calls []call
+	toggle := func(_ context.Context, user int64, on bool) error {
+		calls = append(calls, call{user, on})
+		if !on {
+			return errors.New("Monitoring is already off.")
+		}
+		return nil
+	}
+	h := newHarnessWith(t, Config{Password: cheap, Live: newFakeLive(LiveView{Monitoring: "off"}), Toggle: toggle})
+	alice := h.addUser("alice", "correct horse battery")
+	b := h.browser()
+	h.mustLogin(b, "alice", "correct horse battery", "Phone")
+
+	if r := h.do(b, "POST", "/monitoring", url.Values{"to": {"on"}}); r.code != http.StatusSeeOther || r.header.Get("Location") != "/" {
+		t.Errorf("on: %d %s", r.code, r.header.Get("Location"))
+	}
+	expect(t, "a refused switch", h.do(b, "POST", "/monitoring", url.Values{"to": {"off"}}), http.StatusConflict,
+		"Monitoring is already off.", "Monitoring is off.")
+	expect(t, "no direction", h.do(b, "POST", "/monitoring", url.Values{"to": {"maybe"}}), http.StatusBadRequest)
+	if want := []call{{alice, true}, {alice, false}}; !slices.Equal(calls, want) {
+		t.Errorf("calls %v, want %v", calls, want)
+	}
+	if r := h.do(b, "POST", "/monitoring", url.Values{"to": {"on"}}, "Sec-Fetch-Site", "cross-site"); r.code != http.StatusForbidden || len(calls) != 2 {
+		t.Errorf("cross-site switch: %d, %d calls", r.code, len(calls))
+	}
+
+	// Without a switch, nothing can be switched.
+	h = newHarnessWith(t, Config{Password: cheap})
+	h.addUser("alice", "correct horse battery")
+	b = h.browser()
+	h.mustLogin(b, "alice", "correct horse battery", "Phone")
+	expect(t, "no switch", h.do(b, "POST", "/monitoring", url.Values{"to": {"on"}}), http.StatusConflict, "be switched here")
 }
 
 // stream opens the updates stream as the browser.
@@ -92,7 +149,7 @@ func TestUpdates(t *testing.T) {
 	prev := keepAlive
 	keepAlive = 50 * time.Millisecond
 	t.Cleanup(func() { keepAlive = prev })
-	live := newFakeLive(LiveView{On: true, State: "active", Room: "Living room", Since: since})
+	live := newFakeLive(LiveView{Monitoring: "on", State: "active", Room: "Living room", Since: since})
 	h := newHarnessWith(t, Config{Password: cheap, Live: live})
 	h.addUser("alice", "correct horse battery")
 
@@ -112,7 +169,7 @@ func TestUpdates(t *testing.T) {
 		!strings.Contains(html, "Active") || !strings.Contains(html, "Living room") {
 		t.Errorf("first event: %s %q", id, html)
 	}
-	live.ch <- LiveView{On: true, State: "resting", Room: "Hallway", Since: since}
+	live.ch <- LiveView{Monitoring: "on", State: "resting", Room: "Hallway", Since: since}
 	for {
 		ev := next(t, r)
 		if ev == ": keep-alive" {

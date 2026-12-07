@@ -4,7 +4,9 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
+	"errors"
 	"html/template"
 	"io"
 	"log/slog"
@@ -31,6 +33,9 @@ type Config struct {
 	PushChanged func()           // called after push addresses change
 	Health      HealthFunc       // nil: the health page says checks aren't running
 	Live        Live             // nil: monitoring shows as off, without updates
+	// Switches monitoring on or off for an account; its error is for that
+	// person to read. Nil: monitoring can't be switched.
+	Toggle func(ctx context.Context, userID int64, on bool) error
 }
 
 type server struct {
@@ -48,6 +53,7 @@ type server struct {
 
 	healthReport HealthFunc
 	live         Live
+	toggle       func(ctx context.Context, userID int64, on bool) error
 }
 
 func New(cfg Config) http.Handler {
@@ -63,6 +69,7 @@ func New(cfg Config) http.Handler {
 
 		healthReport: cfg.Health,
 		live:         cfg.Live,
+		toggle:       cfg.Toggle,
 	}
 	if s.changed == nil {
 		s.changed = func() {}
@@ -85,6 +92,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /logout", s.authed(s.logout))
 	mux.HandleFunc("GET /{$}", s.authed(s.home))
 	mux.HandleFunc("GET /updates", s.authed(s.updates))
+	mux.HandleFunc("POST /monitoring", s.authed(s.switchMonitoring))
 	mux.HandleFunc("GET /health", s.authed(s.health))
 	mux.HandleFunc("GET /settings", s.authed(s.settings))
 	mux.HandleFunc("POST /settings/sessions/{id}/revoke", s.authed(s.revoke))
@@ -171,4 +179,23 @@ func (s *server) event(r *http.Request, at time.Time, userID int64, kind, detail
 
 func (s *server) home(w http.ResponseWriter, _ *http.Request, a auth) {
 	s.render(w, http.StatusOK, "home", page{Title: "Live", Nav: "live", User: &a.user, Live: s.liveView()})
+}
+
+// switchMonitoring asks for monitoring on or off. The Live view follows the
+// switch; a switch that won't happen says why.
+func (s *server) switchMonitoring(w http.ResponseWriter, r *http.Request, a auth) {
+	to := r.PostFormValue("to")
+	if to != "on" && to != "off" {
+		http.Error(w, "Bad request.", http.StatusBadRequest)
+		return
+	}
+	err := errors.New("Monitoring can't be switched here.")
+	if s.toggle != nil {
+		err = s.toggle(r.Context(), a.user.ID, to == "on")
+	}
+	if err != nil {
+		s.render(w, http.StatusConflict, "home", page{Title: "Live", Nav: "live", User: &a.user, Error: err.Error(), Live: s.liveView()})
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

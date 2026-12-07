@@ -20,7 +20,7 @@ func TestLiveFeed(t *testing.T) {
 	slow, cancelSlow := f.Subscribe()
 	other, cancelOther := f.Subscribe()
 	for _, s := range []string{"active", "resting", "not_visible"} {
-		f.publish(web.LiveView{On: true, State: s})
+		f.update(func(v *web.LiveView) { v.State = s })
 	}
 	// A subscriber that falls behind gets only the latest view.
 	if v := <-slow; v.State != "not_visible" || len(slow) != 0 {
@@ -33,9 +33,19 @@ func TestLiveFeed(t *testing.T) {
 	if _, ok := <-slow; ok {
 		t.Error("a cancelled subscription stays open")
 	}
-	f.publish(web.LiveView{})
+	<-other
+	// Each part changes only its own fields, and no change sends nothing.
+	f.update(func(v *web.LiveView) { v.Monitoring = "on" })
+	if v := <-other; v.Monitoring != "on" || v.State != "not_visible" {
+		t.Errorf("after the switch changed: %+v", v)
+	}
+	f.update(func(v *web.LiveView) { v.Monitoring = "on" })
+	if len(other) != 0 {
+		t.Error("a view that didn't change was sent")
+	}
+	f.update(func(v *web.LiveView) { *v = web.LiveView{} })
 	f.close()
-	if v, ok := <-other; !ok || v.On {
+	if v, ok := <-other; !ok || v.Monitoring != "" {
 		t.Errorf("the last view before closing: %+v, %v", v, ok)
 	}
 	if _, ok := <-other; ok {

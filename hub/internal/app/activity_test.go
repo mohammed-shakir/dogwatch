@@ -67,14 +67,14 @@ func TestActivityRecords(t *testing.T) {
 	} {
 		a.eng.Add(in)
 	}
-	if v := a.feed.Live(); !v.On || v.State != "" {
+	if v := a.feed.Live(); v.State != "" {
 		t.Errorf("Live view at the start: %+v", v)
 	}
 	live, _ := a.feed.Subscribe()
 	for s := 1.0; s <= 90; s++ {
 		a.record(ctx, a.eng.Advance(sec(s)))
 		if s == 35 {
-			want := web.LiveView{On: true, State: "active", Room: "Room cam1", Since: t0,
+			want := web.LiveView{State: "active", Room: "Room cam1", Since: t0,
 				Sounds: []web.LiveSound{{Sound: "bark", Room: "Room cam2", Since: sec(30)}}}
 			select {
 			case v := <-live:

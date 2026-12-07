@@ -1,6 +1,8 @@
 package app
 
 import (
+	"reflect"
+	"slices"
 	"sync"
 
 	"dogwatch/hub/internal/web"
@@ -43,9 +45,17 @@ func (f *liveFeed) Subscribe() (<-chan web.LiveView, func()) {
 	}
 }
 
-func (f *liveFeed) publish(v web.LiveView) {
+// update changes the view, and sends it to every subscriber if it changed.
+// The activity loop and the monitoring switch each change their own fields.
+func (f *liveFeed) update(change func(*web.LiveView)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	v := f.view
+	v.Sounds, v.Down = slices.Clone(v.Sounds), slices.Clone(v.Down)
+	change(&v)
+	if reflect.DeepEqual(v, f.view) {
+		return
+	}
 	f.view = v
 	for ch := range f.subs {
 		select {

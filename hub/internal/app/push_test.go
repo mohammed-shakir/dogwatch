@@ -230,7 +230,8 @@ func TestUnlockNotice(t *testing.T) {
 	if _, err := st.PushAddressOf(ctx, bob, b); err == nil {
 		t.Error("bob's dead address is still on")
 	}
-	if unlockMessage().Body != "Unlocked. Frigate isn't running yet." {
-		t.Errorf("unlock message: %q", unlockMessage().Body)
+	if off, on := unlockMessage(false).Body, unlockMessage(true).Body; off != "Unlocked. Monitoring is off." ||
+		on != "Unlocked. Monitoring is turning back on." {
+		t.Errorf("unlock messages: %q, %q", off, on)
 	}
 }

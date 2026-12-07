@@ -1,0 +1,561 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"dogwatch/hub/internal/frigate"
+	"dogwatch/hub/internal/ingest"
+	"dogwatch/hub/internal/push"
+	"dogwatch/hub/internal/store"
+	"dogwatch/hub/internal/web"
+)
+
+// Monitoring's states, as the Live view shows them.
+const (
+	monitoringOff        = "off"
+	monitoringTurningOn  = "turning_on"
+	monitoringOn         = "on"
+	monitoringTurningOff = "turning_off"
+)
+
+// How long Frigate has to confirm a switch before both phones hear it is
+// late, and how often a command it hasn't answered is sent again. Like the
+// engine's reorder window, they describe Frigate, not the dog, so they
+// aren't settings.
+const (
+	switchWithin = time.Minute
+	resumeWithin = 5 * time.Minute // when the hub starts, Frigate may be starting too
+	resendEvery  = 15 * time.Second
+)
+
+// frigateSwitch is what switching needs from Frigate.
+type frigateSwitch interface {
+	SetProfile(profile string) error
+	State() ingest.State
+	Config(ctx context.Context) (*frigate.Config, error)
+	ConnectedStreams(ctx context.Context) ([]string, error)
+}
+
+// frigateLink reaches Frigate through the broker and its API.
+type frigateLink struct {
+	*ingest.Ingest
+	*frigate.Client
+}
+
+// engineSwitch starts and stops the activity engine.
+type engineSwitch interface {
+	begin(ctx context.Context, at time.Time, session int64, cameras, down []string)
+	end(ctx context.Context, at time.Time)
+}
+
+// refusal is a switch that won't happen, in words for the person who asked.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+type toggle struct {
+	user int64
+	on   bool
+	done chan error
+}
+
+// monitoring turns monitoring on and off. Frigate switches every camera with
+// its "off" profile: the hub sends the profile, confirms the switch from what
+// Frigate reports, and then keeps Frigate in step with the last request. The
+// request outlives a restart in the database, where the latest session says
+// whether monitoring is meant to be on.
+type monitoring struct {
+	st     *store.Store
+	now    func() time.Time
+	fr     frigateSwitch
+	eng    engineSwitch
+	notify func(push.Message)
+	feed   *liveFeed
+	reqs   chan toggle
+
+	// Only run's goroutine touches these.
+	on        bool           // what was asked for last
+	confirmed bool           // Frigate reports it done
+	session   int64          // the session turning on, on, or turning off; 0 if none
+	by        int64          // who asked; 0: the hub
+	cameras   []store.Camera // the registry when it was asked
+	deadline  time.Time
+	sentAt    time.Time // the last command for this switch; zero if none went out
+	late      bool      // both phones heard that the switch is late
+	problem   string    // why it hasn't happened yet, as a sentence
+}
+
+func newMonitoring(st *store.Store, fr frigateSwitch, eng engineSwitch, notify func(push.Message), feed *liveFeed) *monitoring {
+	return &monitoring{st: st, now: time.Now, fr: fr, eng: eng, notify: notify, feed: feed, reqs: make(chan toggle)}
+}
+
+// Request asks for monitoring on or off for an account. Its error is for
+// that person to read.
+func (m *monitoring) Request(ctx context.Context, user int64, on bool) error {
+	t := toggle{user: user, on: on, done: make(chan error, 1)}
+	select {
+	case m.reqs <- t:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-t.done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (m *monitoring) run(ctx context.Context) {
+	m.resume(ctx)
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		m.check(ctx)
+		select {
+		case <-ctx.Done():
+			m.stop(ctx)
+			return
+		case r := <-m.reqs:
+			r.done <- m.request(ctx, r.user, r.on)
+		case <-t.C:
+		}
+	}
+}
+
+// resume picks up where the last hub left off. A session it left running
+// ends, at its last health sample if it stopped without ending it, and the
+// hub starts a new one; a switch it left under way goes on. When the hub
+// can't tell, monitoring is off.
+func (m *monitoring) resume(ctx context.Context) {
+	now := m.now()
+	m.switchTo(false, now, 0, now.Add(resumeWithin))
+	m.refreshCameras(ctx)
+	last, ok, err := m.st.LatestMonitoring(ctx)
+	if err != nil {
+		slog.Error("reading the monitoring sessions failed", "err", err)
+		return
+	}
+	switch {
+	case !ok:
+	case last.Open() && !last.EndRequestedAt.IsZero():
+		m.session, m.by = last.ID, last.EndRequestedBy
+	case last.Open() && last.StartedAt.IsZero():
+		m.on, m.session, m.by = true, last.ID, last.StartedBy
+	case last.ResumesOn():
+		if last.Open() {
+			if err := m.st.EndMonitoring(ctx, last.ID, time.Time{}, "hub_down"); err != nil {
+				slog.Error("ending the last session failed", "err", err)
+				return
+			}
+		}
+		id, err := m.st.RequestMonitoring(ctx, now, 0, cameraIDs(active(m.cameras)))
+		if err != nil {
+			slog.Error("starting a session failed", "err", err)
+			return
+		}
+		m.on, m.session = true, id
+	}
+}
+
+// stop ends a running session as the hub shuts down. Frigate's cameras stay
+// on: the next hub resumes.
+func (m *monitoring) stop(ctx context.Context) {
+	if !m.on || !m.confirmed {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := m.st.EndMonitoring(ctx, m.session, m.now(), "restart"); err != nil {
+		slog.Error("ending the session failed", "err", err)
+	}
+}
+
+func (m *monitoring) request(ctx context.Context, user int64, on bool) error {
+	now := m.now()
+	switch {
+	case on && m.on && m.confirmed:
+		return refusal("Monitoring is already on.")
+	case on && m.on:
+		return refusal("Monitoring is already turning on.")
+	case on && !m.confirmed:
+		return refusal("Monitoring is still turning off. Try again once it is off.")
+	case !on && !m.on && m.confirmed:
+		return refusal("Monitoring is already off.")
+	case !on && !m.on:
+		return refusal("Monitoring is already turning off.")
+	case on:
+		return m.turnOn(ctx, now, user)
+	}
+	if err := m.st.RequestMonitoringEnd(ctx, m.session, now, user); err != nil {
+		return m.failed("recording the request", err)
+	}
+	if m.confirmed {
+		m.eng.end(ctx, now)
+	}
+	m.switchTo(false, now, user, now.Add(switchWithin))
+	return nil
+}
+
+// turnOn first checks that Frigate could turn every camera off again.
+func (m *monitoring) turnOn(ctx context.Context, now time.Time, user int64) error {
+	if err := m.refreshCameras(ctx); err != nil {
+		return m.failed("reading the camera registry", err)
+	}
+	cams := active(m.cameras)
+	if len(cams) == 0 {
+		return refusal("Monitoring can't turn on: no camera is active.")
+	}
+	if p := frigateProblem(m.fr.State()); p != "" {
+		return refusal("Monitoring can't turn on. " + p)
+	}
+	cfgCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	cfg, err := m.fr.Config(cfgCtx)
+	cancel()
+	if err != nil {
+		return refusal("Monitoring can't turn on: Frigate's config couldn't be read.")
+	}
+	if p := offProblems(cfg, cams); p != "" {
+		return refusal("Monitoring can't turn on. " + p)
+	}
+	id, err := m.st.RequestMonitoring(ctx, now, user, cameraIDs(cams))
+	if err != nil {
+		return m.failed("recording the request", err)
+	}
+	m.switchTo(true, now, user, now.Add(switchWithin))
+	m.session = id
+	return nil
+}
+
+func (m *monitoring) failed(what string, err error) error {
+	slog.Error(what+" failed", "err", err)
+	return refusal("The switch couldn't be recorded. Try again.")
+}
+
+func (m *monitoring) switchTo(on bool, now time.Time, by int64, deadline time.Time) {
+	m.on, m.confirmed, m.by, m.deadline = on, false, by, deadline
+	m.sentAt, m.late, m.problem = time.Time{}, false, ""
+}
+
+func (m *monitoring) check(ctx context.Context) {
+	now := m.now()
+	s := m.fr.State()
+	if m.on {
+		m.checkOn(ctx, now, s)
+	} else {
+		m.checkOff(ctx, now, s)
+	}
+	state := monitoringOff
+	switch {
+	case m.on && m.confirmed:
+		state = monitoringOn
+	case m.on:
+		state = monitoringTurningOn
+	case !m.confirmed:
+		state = monitoringTurningOff
+	}
+	m.feed.update(func(v *web.LiveView) { v.Monitoring, v.Problem = state, m.problem })
+}
+
+// Monitoring is on once Frigate has dropped the "off" profile and every
+// camera sends pictures. When time is up, a camera without pictures yet is
+// down from the start; if Frigate never switched, the request failed. The
+// hub never gives up on a session it resumes itself.
+func (m *monitoring) checkOn(ctx context.Context, now time.Time, s ingest.State) {
+	up := s.Broker && s.Frigate == "online"
+	switched := up && s.Profile == "none"
+	if m.confirmed {
+		m.problem = ""
+		if up && s.Profile != "" && s.Profile != "none" {
+			m.problem = "Frigate turned its cameras off. The hub is turning them back on."
+			m.resend(now, "none")
+		}
+		return
+	}
+	var reporting, missing []store.Camera
+	for _, c := range active(m.cameras) {
+		if switched && s.Cameras[c.Key]["detect"] == "online" {
+			reporting = append(reporting, c)
+		} else {
+			missing = append(missing, c)
+		}
+	}
+	switch {
+	case switched && len(missing) == 0:
+		m.turnedOn(ctx, now, reporting, nil)
+		return
+	case switched:
+		m.problem = "No picture yet from " + rooms(missing) + "."
+	default:
+		m.problem = onProblem(s)
+	}
+	switch {
+	case now.Before(m.deadline):
+	case switched:
+		m.turnedOn(ctx, now, reporting, missing)
+		return
+	case m.by != 0:
+		m.failedOn(ctx, now, s)
+		return
+	case !m.late:
+		m.late = true
+		m.event(now, "monitoring_late", m.problem)
+		m.notify(notice("Monitoring isn't back on yet. " + m.problem + " The hub keeps trying."))
+	}
+	if !switched {
+		m.resend(now, "none")
+	}
+}
+
+func (m *monitoring) turnedOn(ctx context.Context, now time.Time, reporting, missing []store.Camera) {
+	if err := m.st.ConfirmMonitoring(ctx, m.session, now, cameraIDs(reporting)); err != nil {
+		slog.Error("recording the session's start failed", "err", err)
+	}
+	m.confirmed, m.problem = true, ""
+	m.eng.begin(ctx, now, m.session, cameraKeys(active(m.cameras)), cameraKeys(missing))
+	var text string
+	switch {
+	case m.by != 0:
+		text = "Monitoring is on. " + m.name(ctx, m.by) + " turned it on."
+	case m.late || len(missing) > 0:
+		text = "Monitoring is back on."
+	}
+	if len(missing) > 0 {
+		text += " No picture from " + rooms(missing) + "."
+	}
+	if text != "" {
+		m.notify(notice(text))
+	}
+}
+
+// failedOn ends a request Frigate never carried out, and makes sure the
+// command doesn't take effect late.
+func (m *monitoring) failedOn(ctx context.Context, now time.Time, s ingest.State) {
+	if err := m.st.EndMonitoring(ctx, m.session, now, "failure"); err != nil {
+		slog.Error("ending the session failed", "err", err)
+	}
+	why := frigateProblem(s)
+	if why == "" {
+		why = "Frigate didn't switch the cameras on."
+	}
+	m.notify(notice(m.name(ctx, m.by) + " turned monitoring on, but it didn't work. " + why + " Monitoring stays off."))
+	m.session = 0
+	m.switchTo(false, now, 0, now.Add(switchWithin))
+}
+
+// Monitoring is off once Frigate is in the "off" profile, no camera runs,
+// and go2rtc holds no connection to any camera, such as a live view's. The
+// hub keeps trying however long that takes. While Frigate is down no camera
+// runs, so a check the hub started itself isn't late then; while the broker
+// is down, the hub can't tell.
+func (m *monitoring) checkOff(ctx context.Context, now time.Time, s ingest.State) {
+	up := s.Broker && s.Frigate == "online"
+	var running []string
+	for name, roles := range s.Cameras {
+		if v := roles["detect"]; v == "online" || v == "offline" {
+			running = append(running, name)
+		}
+	}
+	slices.Sort(running)
+	if m.confirmed {
+		if !up || (s.Profile == "" || s.Profile == "off") && len(running) == 0 {
+			return
+		}
+		// Something turned cameras on, such as Frigate starting without
+		// its saved profile.
+		m.event(now, "monitoring_drift", fmt.Sprintf("profile %q, %d cameras running", s.Profile, len(running)))
+		m.switchTo(false, now, 0, now.Add(switchWithin))
+	}
+	switch {
+	case !up:
+		m.problem = frigateProblem(s)
+		if m.by == 0 && s.Broker && m.deadline.Before(now.Add(switchWithin)) {
+			m.deadline = now.Add(switchWithin)
+		}
+	case s.Profile != "off":
+		m.problem = "Waiting for Frigate to switch the cameras off."
+		m.resend(now, "off")
+	case len(running) > 0:
+		m.problem = m.roomsOf(running, func(c store.Camera) string { return c.Key }) + " didn't turn off."
+	default:
+		streamCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		connected, err := m.fr.ConnectedStreams(streamCtx)
+		cancel()
+		switch {
+		case err != nil:
+			m.problem = "Frigate didn't say whether any camera is still connected."
+		case len(connected) > 0:
+			m.problem = "Something is still connected to " + m.roomsOf(connected, func(c store.Camera) string { return c.Stream }) + "."
+		default:
+			m.turnedOff(ctx, now)
+			return
+		}
+	}
+	if now.Before(m.deadline) || m.late {
+		return
+	}
+	m.late = true
+	m.event(now, "monitoring_late", m.problem)
+	if m.by != 0 {
+		m.notify(notice(m.name(ctx, m.by) + " turned monitoring off, but it isn't off yet. " + m.problem + " The hub keeps trying."))
+	} else {
+		m.notify(notice("Monitoring is off, but a camera may be on. " + m.problem + " The hub keeps trying."))
+	}
+}
+
+func (m *monitoring) turnedOff(ctx context.Context, now time.Time) {
+	if m.session != 0 {
+		if err := m.st.EndMonitoring(ctx, m.session, now, "user"); err != nil {
+			slog.Error("ending the session failed", "err", err)
+		}
+		m.session = 0
+	}
+	m.confirmed, m.problem = true, ""
+	switch {
+	case m.late:
+		m.notify(notice("Monitoring is off now."))
+	case m.by != 0:
+		m.notify(notice("Monitoring is off. " + m.name(ctx, m.by) + " turned it off."))
+	}
+}
+
+// resend sends the profile again, if Frigate hasn't answered for a while.
+// A command the broker didn't take is tried again the next second.
+func (m *monitoring) resend(now time.Time, profile string) {
+	if !m.sentAt.IsZero() && now.Sub(m.sentAt) < resendEvery {
+		return
+	}
+	if m.fr.SetProfile(profile) == nil {
+		m.sentAt = now
+	}
+}
+
+func (m *monitoring) refreshCameras(ctx context.Context) error {
+	cams, err := m.st.Cameras(ctx)
+	if err != nil {
+		return err
+	}
+	m.cameras = cams
+	return nil
+}
+
+// roomsOf names the cameras behind Frigate's names: a camera key or a stream.
+func (m *monitoring) roomsOf(names []string, key func(store.Camera) string) string {
+	var cams []store.Camera
+	for _, n := range names {
+		c := store.Camera{Room: n}
+		for _, r := range m.cameras {
+			if key(r) == n {
+				c = r
+			}
+		}
+		cams = append(cams, c)
+	}
+	return rooms(cams)
+}
+
+func (m *monitoring) name(ctx context.Context, user int64) string {
+	u, _, err := m.st.UserByID(ctx, user)
+	if err != nil {
+		return "Someone"
+	}
+	return u.DisplayName
+}
+
+func (m *monitoring) event(now time.Time, kind, detail string) {
+	if err := m.st.AddSystemEvent(context.Background(), now, kind, detail); err != nil {
+		slog.Error("recording a system event failed", "err", err)
+	}
+}
+
+func notice(text string) push.Message {
+	return push.Message{Title: "dogwatch", Body: text, URL: "/", Topic: "monitoring"}
+}
+
+func frigateProblem(s ingest.State) string {
+	switch {
+	case !s.Broker:
+		return "The hub can't reach the message broker."
+	case s.Frigate != "online":
+		return "Frigate isn't running."
+	}
+	return ""
+}
+
+func onProblem(s ingest.State) string {
+	if p := frigateProblem(s); p != "" {
+		return p
+	}
+	return "Waiting for Frigate to switch the cameras on."
+}
+
+// offProblems says which cameras Frigate couldn't turn off again.
+func offProblems(cfg *frigate.Config, cams []store.Camera) string {
+	if _, ok := cfg.Profiles["off"]; !ok {
+		return `Frigate has no "off" profile to turn the cameras off with.`
+	}
+	var missing, stayOn []store.Camera
+	for _, c := range cams {
+		fc, ok := cfg.Cameras[c.Key]
+		switch {
+		case !ok:
+			missing = append(missing, c)
+		case fc.Profiles["off"].Enabled == nil || *fc.Profiles["off"].Enabled:
+			stayOn = append(stayOn, c)
+		}
+	}
+	var p []string
+	if len(missing) > 0 {
+		p = append(p, "Frigate has no camera for "+rooms(missing)+".")
+	}
+	if len(stayOn) > 0 {
+		p = append(p, `Frigate's "off" profile doesn't turn off `+rooms(stayOn)+".")
+	}
+	return strings.Join(p, " ")
+}
+
+func active(cams []store.Camera) []store.Camera {
+	var out []store.Camera
+	for _, c := range cams {
+		if c.Status == "active" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func cameraIDs(cams []store.Camera) []int64 {
+	out := make([]int64, len(cams))
+	for i, c := range cams {
+		out[i] = c.ID
+	}
+	return out
+}
+
+func cameraKeys(cams []store.Camera) []string {
+	var out []string
+	for _, c := range cams {
+		out = append(out, c.Key)
+	}
+	return out
+}
+
+// rooms lists the cameras' rooms for a sentence: "Hallway and Kitchen".
+func rooms(cams []store.Camera) string {
+	var names []string
+	for _, c := range cams {
+		names = append(names, c.Room)
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}

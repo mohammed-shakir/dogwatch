@@ -87,10 +87,14 @@ func bootMessage() push.Message {
 	return push.Message{Title: "dogwatch", Body: "Pi restarted. Unlock to resume monitoring.", URL: "/", Topic: "status"}
 }
 
-// Until Frigate runs, the unlock notice says so instead of the monitoring
-// state.
-func unlockMessage() push.Message {
-	return push.Message{Title: "dogwatch", Body: "Unlocked. Frigate isn't running yet.", URL: "/", Topic: "status"}
+// The unlock notice says what the hub does next with monitoring, from the
+// latest session; if it was on, the hub turns it back on.
+func unlockMessage(on bool) push.Message {
+	body := "Unlocked. Monitoring is off."
+	if on {
+		body = "Unlocked. Monitoring is turning back on."
+	}
+	return push.Message{Title: "dogwatch", Body: body, URL: "/", Topic: "status"}
 }
 
 // BootNotice tells every phone in the address file that the Pi restarted. It
@@ -115,9 +119,23 @@ func BootNotice(ctx context.Context, dir string, sender func(push.Keys) *push.Se
 // dogwatch-unlock runs it once the stack is up. Failures that may pass are
 // tried again for up to a minute.
 func UnlockNotice(ctx context.Context, st *store.Store, s *push.Sender, out io.Writer) error {
-	list, err := st.PushAddresses(ctx, 0)
+	last, ok, err := st.LatestMonitoring(ctx)
 	if err != nil {
 		return err
+	}
+	results, err := deliver(ctx, st, s, unlockMessage(ok && last.ResumesOn()), "unlock_notice")
+	if err != nil {
+		return err
+	}
+	return report(out, "unlock notice", results)
+}
+
+// deliver sends a notice to every phone with notifications on, trying again
+// for up to a minute where that may help, and records how it went.
+func deliver(ctx context.Context, st *store.Store, s *push.Sender, m push.Message, kind string) ([]push.Result, error) {
+	list, err := st.PushAddresses(ctx, 0)
+	if err != nil {
+		return nil, err
 	}
 	addrs := make([]push.Address, len(list))
 	for i, a := range list {
@@ -125,7 +143,7 @@ func UnlockNotice(ctx context.Context, st *store.Store, s *push.Sender, out io.W
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	results := s.SendAll(sendCtx, addrs, unlockMessage(), push.NoticeTTL, push.Result.Temporary)
+	results := s.SendAll(sendCtx, addrs, m, push.NoticeTTL, push.Result.Temporary)
 	now := time.Now()
 	sent := 0
 	for i, r := range results {
@@ -133,13 +151,47 @@ func UnlockNotice(ctx context.Context, st *store.Store, s *push.Sender, out io.W
 			sent++
 		}
 		if err := st.PushResult(ctx, now, list[i].ID, r.OK(), r.Gone()); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err := st.AddSystemEvent(ctx, now, "unlock_notice", fmt.Sprintf("sent to %d of %d", sent, len(list))); err != nil {
-		return err
+	return results, st.AddSystemEvent(ctx, now, kind, fmt.Sprintf("sent to %d of %d", sent, len(list)))
+}
+
+// notices sends the hub's own notices to both phones, one at a time, off the
+// loops that make them.
+type notices struct {
+	st     *store.Store
+	sender *push.Sender // nil: push is off, and notices go nowhere
+	queue  chan push.Message
+}
+
+func newNotices(st *store.Store, sender *push.Sender) *notices {
+	return &notices{st: st, sender: sender, queue: make(chan push.Message, 16)}
+}
+
+// send queues a notice without waiting.
+func (n *notices) send(m push.Message) {
+	if n.sender == nil {
+		return
 	}
-	return report(out, "unlock notice", results)
+	select {
+	case n.queue <- m:
+	default:
+		slog.Error("a notice was dropped: too many waiting")
+	}
+}
+
+func (n *notices) run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case m := <-n.queue:
+			if _, err := deliver(ctx, n.st, n.sender, m, "notice"); err != nil {
+				slog.Error("sending a notice failed", "err", err)
+			}
+		}
+	}
 }
 
 // report prints how a notice went, without the addresses themselves.

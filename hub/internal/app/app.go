@@ -42,6 +42,14 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed, Inputs: act.inputs})
 		background.Go(func() { watch.in.Run(jobsCtx) })
 	}
+	// Monitoring switches only with both ways to Frigate.
+	if watch.in != nil && c.Frigate != nil {
+		notes := newNotices(st, c.Push.Sender)
+		background.Go(func() { notes.run(jobsCtx) })
+		sw := newMonitoring(st, frigateLink{watch.in, c.Frigate}, act, notes.send, act.feed)
+		background.Go(func() { sw.run(jobsCtx) })
+		cfg.Toggle = sw.Request
+	}
 	background.Go(func() { watch.run(jobsCtx) })
 	var state func() ingest.State
 	if watch.in != nil {

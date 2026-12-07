@@ -237,6 +237,7 @@ func TestPublicAndProtected(t *testing.T) {
 	}
 	for _, req := range []struct{ method, path string }{
 		{"GET", "/"}, {"GET", "/health"}, {"GET", "/settings"}, {"POST", "/logout"}, {"POST", "/settings/password"}, {"POST", "/settings/sessions/1/revoke"},
+		{"POST", "/monitoring"},
 	} {
 		if r := h.do(c, req.method, req.path, url.Values{}); r.code != 303 || r.header.Get("Location") != "/login" {
 			t.Errorf("%s %s without a session: %d %s", req.method, req.path, r.code, r.header.Get("Location"))

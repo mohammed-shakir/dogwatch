@@ -1,6 +1,10 @@
 {{define "live" -}}
 <section id="live" class="live" aria-live="polite">
-  {{- if not .On}}
+  {{- if eq .Monitoring "turning_on"}}
+  <p class="state"><strong>Turning on…</strong></p>
+  {{- else if eq .Monitoring "turning_off"}}
+  <p class="state"><strong>Turning off…</strong></p>
+  {{- else if ne .Monitoring "on"}}
   <p class="state"><strong>Monitoring is off.</strong></p>
   {{- else if not .State}}
   <p class="state">
@@ -12,6 +16,20 @@
     <strong>{{stateName .State}}</strong>
     <span>{{with .Room}}{{.}} · {{end}}since {{clock .Since}}</span>
   </p>
+  {{- end}}
+  {{- with .Problem}}
+  <p class="problem">{{.}}</p>
+  {{- end}}
+  {{- if or (eq .Monitoring "on") (eq .Monitoring "turning_on")}}
+  <form method="post" action="/monitoring">
+    <input type="hidden" name="to" value="off">
+    <button type="submit">Turn monitoring off</button>
+  </form>
+  {{- else if eq .Monitoring "off"}}
+  <form method="post" action="/monitoring">
+    <input type="hidden" name="to" value="on">
+    <button type="submit">Turn monitoring on</button>
+  </form>
   {{- end}}
   {{- with .Down}}
   <p class="down">

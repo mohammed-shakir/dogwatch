@@ -22,6 +22,7 @@ type activity struct {
 	st     *store.Store
 	now    func() time.Time
 	inputs chan engine.Input
+	cmds   chan func(context.Context) // the monitoring switch's, run on the loop
 	eng    *engine.Engine
 	feed   *liveFeed
 
@@ -33,7 +34,7 @@ type activity struct {
 }
 
 func newActivity(st *store.Store) *activity {
-	return &activity{st: st, now: time.Now, inputs: make(chan engine.Input, inputBuffer),
+	return &activity{st: st, now: time.Now, inputs: make(chan engine.Input, inputBuffer), cmds: make(chan func(context.Context)),
 		eng: engine.New(), feed: newLiveFeed(), rows: map[int64]int64{}}
 }
 
@@ -54,6 +55,8 @@ func (a *activity) run(ctx context.Context) {
 			return
 		case in := <-a.inputs:
 			a.eng.Add(in)
+		case cmd := <-a.cmds:
+			cmd(ctx)
 		case <-t.C:
 			a.record(ctx, a.eng.Advance(a.now()))
 		}
@@ -128,14 +131,47 @@ func (a *activity) record(ctx context.Context, cs []engine.Change) {
 	}
 }
 
+// begin starts the engine when monitoring turns on. The cameras that
+// haven't reported in are down from the start.
+func (a *activity) begin(ctx context.Context, at time.Time, session int64, cameras, down []string) {
+	a.do(ctx, func(ctx context.Context) {
+		if err := a.start(ctx, at, session, cameras); err != nil {
+			slog.Error("starting the activity engine failed", "err", err)
+			return
+		}
+		for _, c := range down {
+			a.eng.Add(engine.Input{Kind: engine.Coverage, At: at, Camera: c, Cause: engine.CameraOffline})
+		}
+	})
+}
+
+// end stops the engine when someone asks for monitoring off.
+func (a *activity) end(ctx context.Context, at time.Time) {
+	a.do(ctx, func(ctx context.Context) {
+		a.record(ctx, a.eng.Stop(at))
+		a.session = 0
+		a.publish()
+	})
+}
+
+func (a *activity) do(ctx context.Context, cmd func(context.Context)) {
+	select {
+	case a.cmds <- cmd:
+	case <-ctx.Done():
+	}
+}
+
+// publish shows what the engine knows now; the monitoring switch shows its
+// own state.
 func (a *activity) publish() {
 	l := a.eng.Live()
-	v := web.LiveView{On: l.On, State: string(l.State), Room: a.rooms[l.Camera], Since: l.Since}
-	for _, s := range l.Sounds {
-		v.Sounds = append(v.Sounds, web.LiveSound{Sound: string(s.Sound), Room: a.rooms[s.Camera], Since: s.Since})
-	}
-	for _, c := range l.Down {
-		v.Down = append(v.Down, a.rooms[c])
-	}
-	a.feed.publish(v)
+	a.feed.update(func(v *web.LiveView) {
+		v.State, v.Room, v.Since, v.Sounds, v.Down = string(l.State), a.rooms[l.Camera], l.Since, nil, nil
+		for _, s := range l.Sounds {
+			v.Sounds = append(v.Sounds, web.LiveSound{Sound: string(s.Sound), Room: a.rooms[s.Camera], Since: s.Since})
+		}
+		for _, c := range l.Down {
+			v.Down = append(v.Down, a.rooms[c])
+		}
+	})
 }

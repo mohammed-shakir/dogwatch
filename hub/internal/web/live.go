@@ -18,12 +18,13 @@ const writeWait = 10 * time.Second
 
 // LiveView is what the Live screen shows.
 type LiveView struct {
-	On     bool      // a monitoring session is running
-	State  string    // not_visible, resting, active, or no_data; empty until the first is decided
-	Room   string    // where he is; empty when not visible
-	Since  time.Time // when the state began
-	Sounds []LiveSound
-	Down   []string // the rooms of the cameras not working
+	Monitoring string    // off, turning_on, on, or turning_off; empty means off
+	Problem    string    // why a switch hasn't happened yet, or what went wrong since
+	State      string    // not_visible, resting, active, or no_data; empty until the first is decided
+	Room       string    // where he is; empty when not visible
+	Since      time.Time // when the state began
+	Sounds     []LiveSound
+	Down       []string // the rooms of the cameras not working
 }
 
 // LiveSound is a sound being heard now.
