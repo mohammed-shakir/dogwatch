@@ -11,6 +11,10 @@ services:
     ports:
       # The LAN address only. VPN clients reach it through the tunnel.
       - "<PI_LAN_IP>:8443:8443"
+    # The hub only: Caddy can't reach Frigate, go2rtc, or the broker, whose
+    # APIs need no password.
+    networks:
+      - front
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/data:/data
@@ -45,8 +49,13 @@ services:
     image: dogwatch-hub:${HUB_TAG:?set HUB_TAG in .env}
     pull_policy: never
     restart: on-failure
-    # No published ports: only Caddy reaches it, on the project network.
+    # No published ports: only Caddy reaches it, on the front network.
     user: "10001:10001"
+    # Caddy on one side; Frigate, go2rtc, and the broker on the other. Both
+    # reach the internet, which push needs.
+    networks:
+      - front
+      - back
     read_only: true
     cap_drop:
       - ALL
@@ -94,8 +103,10 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
     restart: on-failure
-    # No published ports: only Frigate and the hub reach it, on the project network.
+    # No published ports: only Frigate and the hub reach it, on the back network.
     user: "1883:1883"
+    networks:
+      - back
     read_only: true
     cap_drop:
       - ALL
@@ -137,8 +148,10 @@ services:
     pull_policy: never
     restart: on-failure
     stop_grace_period: 30s
-    # No published ports. Port 5000 is Frigate's API without a login; only the
-    # hub reaches it, on the project network.
+    # No published ports. Port 5000 is Frigate's API and 1984 go2rtc's, both
+    # without a login; only the hub reaches them, on the back network.
+    networks:
+      - back
     # Frigate's calculator: 50 MB for logs and cache, plus 25 frames for three
     # 720p cameras and the two it keeps room for, at 1.6 MB each.
     shm_size: 250m
@@ -194,6 +207,10 @@ services:
     # Its log names cameras and events; Frigate keeps a copy in memory only.
     logging:
       driver: none
+
+networks:
+  front:
+  back:
 
 secrets:
   duckdns_token:
