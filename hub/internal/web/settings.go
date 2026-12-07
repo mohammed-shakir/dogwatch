@@ -53,6 +53,10 @@ func (s *server) renderSettings(w http.ResponseWriter, r *http.Request, a auth, 
 	}
 	p := page{Title: "Settings", Nav: "settings", User: &a.user, Error: errMsg, MinLength: password.MinLength}
 	p.Notice, p.Error = doneMessage(r.URL.Query(), errMsg)
+	if p.Mute, err = s.muteView(r.Context(), a.user.ID); err != nil {
+		s.fail(w, err)
+		return
+	}
 	for _, se := range sessions {
 		p.Sessions = append(p.Sessions, sessionRow{se, se.ID == a.session.ID})
 	}

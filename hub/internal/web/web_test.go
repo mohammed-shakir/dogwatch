@@ -235,13 +235,22 @@ func TestPublicAndProtected(t *testing.T) {
 			t.Errorf("GET %s: %d, CSP %q", path, r.code, r.header.Get("Content-Security-Policy"))
 		}
 	}
-	for _, req := range []struct{ method, path string }{
-		{"GET", "/"}, {"GET", "/health"}, {"GET", "/settings"}, {"POST", "/logout"}, {"POST", "/settings/password"}, {"POST", "/settings/sessions/1/revoke"},
-		{"POST", "/monitoring"},
+	// A page asked for without a session comes back after login.
+	for _, req := range []struct{ method, path, to string }{
+		{"GET", "/", "/login"}, {"GET", "/health", "/login?next=%2Fhealth"}, {"GET", "/settings", "/login?next=%2Fsettings"},
+		{"POST", "/logout", "/login"}, {"POST", "/settings/password", "/login"}, {"POST", "/settings/sessions/1/revoke", "/login"},
+		{"POST", "/monitoring", "/login"}, {"POST", "/settings/mute", "/login"},
+		{"GET", "/events", "/login?next=%2Fevents"}, {"GET", "/events/sound/1", "/login?next=%2Fevents%2Fsound%2F1"},
+		{"POST", "/events/sound/1/mute", "/login"}, {"GET", "/alerts/1", "/login?next=%2Falerts%2F1"},
+		{"GET", "/media/sound/1/snapshot.jpg", "/login?next=%2Fmedia%2Fsound%2F1%2Fsnapshot.jpg"},
+		{"GET", "/media/sound/1/clip.mp4", "/login?next=%2Fmedia%2Fsound%2F1%2Fclip.mp4"},
 	} {
-		if r := h.do(c, req.method, req.path, url.Values{}); r.code != 303 || r.header.Get("Location") != "/login" {
+		if r := h.do(c, req.method, req.path, url.Values{}); r.code != 303 || r.header.Get("Location") != req.to {
 			t.Errorf("%s %s without a session: %d %s", req.method, req.path, r.code, r.header.Get("Location"))
 		}
+	}
+	if r := h.do(c, "POST", "/deliveries/1/received", url.Values{}); r.code != 401 {
+		t.Errorf("POST /deliveries/1/received without a session: %d", r.code)
 	}
 	if r := h.do(c, "POST", "/healthz", nil); r.code != 405 {
 		t.Errorf("POST /healthz: %d", r.code)

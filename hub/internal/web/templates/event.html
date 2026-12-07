@@ -1,0 +1,56 @@
+{{define "content"}}
+{{- with .Event}}
+<h1>{{kindName .Kind}}</h1>
+<p>{{.Room}} · {{day .Start}}, {{time .Start}} · {{.Duration}} · {{.Detections}} detection{{if ne .Detections 1}}s{{end}}{{with .PeakDBFS}} · peak {{dbfs .}}{{end}}{{with .MeanDBFS}}, mean {{dbfs .}}{{end}}</p>
+<section>
+  <h2>Snapshot</h2>
+  {{- if .Snapshot}}
+  <img class="snapshot" src="/media/sound/{{.ID}}/snapshot.jpg" alt="The camera's picture as the sound began" />
+  {{- else}}
+  <p>No snapshot.</p>
+  {{- end}}
+</section>
+<section>
+  <h2>Clip</h2>
+  {{- if clipIs .Clip "ready"}}
+  <video class="clip" src="/media/sound/{{.ID}}/clip.mp4" controls playsinline preload="metadata"></video>
+  <p><small>From {{time .ClipFrom}} to {{time .ClipTo}}.</small></p>
+  {{- else if clipIs .Clip "waiting"}}
+  <p>Frigate is still recording it. The clip is ready about half a minute after the sound ends.</p>
+  {{- else if clipIs .Clip "preparing"}}
+  <p>Getting the clip from Frigate…</p>
+  {{- else if clipIs .Clip "failed"}}
+  <p>The clip couldn't be fetched. The hub tries again in a minute.</p>
+  {{- else if clipIs .Clip "removed"}}
+  <p>Recordings are kept for 3 days, so this one is gone.</p>
+  {{- else}}
+  <p>Frigate has no recording of it.</p>
+  {{- end}}
+</section>
+{{- with .Alert}}
+<section>
+  <h2>Alert</h2>
+  <p>{{$.Event.AlertState}} at {{time .TriggeredAt}}: “{{.Label}}”</p>
+  <ul class="sessions">
+    {{- range .Deliveries}}
+    <li>
+      <div>
+        <strong>{{.Person}}</strong>{{with .Device}} · {{.}}{{end}}
+        <small>{{.Status}}{{if not .SentAt.IsZero}} {{time .SentAt}}{{end}}{{if not .ReceivedAt.IsZero}} · arrived {{time .ReceivedAt}}{{end}}{{if not .OpenedAt.IsZero}} · opened {{time .OpenedAt}}{{end}}</small>
+      </div>
+    </li>
+    {{- end}}
+  </ul>
+</section>
+{{- end}}
+{{- if eq .Kind "bark"}}
+<section>
+  {{- with $.Mute}}
+  {{template "muted" .}}
+  {{- else}}
+  <form method="post" action="/events/sound/{{.ID}}/mute"><button type="submit" class="secondary">Mute my bark alerts for 1 hour</button></form>
+  {{- end}}
+</section>
+{{- end}}
+{{- end}}
+{{end}}

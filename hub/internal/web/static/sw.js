@@ -44,7 +44,8 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Every push is shown; iPhones stop delivering to an app that doesn't.
+// Every push is shown; iPhones stop delivering to an app that doesn't. A
+// newer alert for the same room replaces the one shown, and still sounds.
 self.addEventListener("push", (event) => {
   let m = {};
   try {
@@ -52,14 +53,36 @@ self.addEventListener("push", (event) => {
   } catch {
     // Shown with the defaults below.
   }
-  event.waitUntil(
-    self.registration.showNotification(m.title || "dogwatch", {
-      body: m.body || "",
-      icon: "/static/icon-192.png",
-      data: { url: m.url || "/" },
-    }),
+  const options = {
+    body: m.body || "",
+    icon: "/static/icon-192.png",
+    data: { url: m.url || "/" },
+  };
+  if (typeof m.tag === "string" && m.tag !== "") {
+    options.tag = m.tag;
+    options.renotify = true;
+  }
+  const shown = self.registration.showNotification(
+    m.title || "dogwatch",
+    options,
   );
+  // Tells the hub the push arrived. It starts after the notification and
+  // nothing waits for it; a failure changes nothing.
+  const receipt = local(m.receipt)
+    ? fetch(m.receipt, {
+        method: "POST",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(10000),
+      }).catch(() => {})
+    : Promise.resolve();
+  event.waitUntil(Promise.all([shown, receipt]));
 });
+
+function local(path) {
+  return (
+    typeof path === "string" && path.startsWith("/") && !path.startsWith("//")
+  );
+}
 
 // A tap opens the page the push links to, in the app if it shows it already.
 self.addEventListener("notificationclick", (event) => {

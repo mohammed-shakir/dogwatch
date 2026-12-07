@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +46,11 @@ func (s *server) authed(h func(http.ResponseWriter, *http.Request, auth)) http.H
 	return func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.current(w, r)
 		if !ok {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			to := "/login"
+			if r.Method == http.MethodGet && r.URL.Path != "/" {
+				to += "?next=" + url.QueryEscape(r.URL.RequestURI())
+			}
+			http.Redirect(w, r, to, http.StatusSeeOther)
 			return
 		}
 		h(w, r, a)
@@ -96,12 +101,27 @@ func setCookie(w http.ResponseWriter, value string, maxAge time.Duration) {
 }
 
 func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
+	next := localPath(r.URL.Query().Get("next"))
 	if _, ok := s.current(w, r); ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, next, http.StatusSeeOther)
 		return
 	}
 	browser, app := deviceNames(r.UserAgent())
-	s.render(w, http.StatusOK, "login", page{Title: "Log in", Device: browser, DeviceApp: app})
+	s.render(w, http.StatusOK, "login", page{Title: "Log in", Device: browser, DeviceApp: app, Next: next})
+}
+
+// localPath is a page of this site to go to after logging in, such as the
+// one a push links to; anything else is the Live page.
+func localPath(v string) string {
+	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.ContainsFunc(v, func(r rune) bool {
+		return r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r)
+	}) {
+		return "/"
+	}
+	if u, err := url.Parse(v); err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return "/"
+	}
+	return v
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +136,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	addr := clientAddr(r)
 	now := s.now()
 	// The username isn't filled in again: it may be a password typed in the wrong field.
-	p := page{Title: "Log in", Device: device}
+	next := localPath(r.PostFormValue("next"))
+	p := page{Title: "Log in", Device: device, Next: next}
 
 	if wait := max(s.accounts.blocked(username, now), s.addrs.blocked(addr, now)); wait > 0 {
 		s.tooMany(w, "login", p, wait)
@@ -164,7 +185,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setCookie(w, base64.RawURLEncoding.EncodeToString(token), sessionTTL)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // check verifies a password, taking the hash slot. An empty hash (an unknown

@@ -5,6 +5,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#2e6b5e" />
+    {{- if .Refresh}}
+    <meta http-equiv="refresh" content="{{.Refresh}}" />
+    {{- end}}
     <title>{{.Title}} · dogwatch</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="{{static "icon-192.png"}}" />
@@ -18,6 +21,7 @@
       {{- if .User}}
       <nav>
         <a href="/" {{if eq .Nav "live"}}aria-current="page"{{end}}>Live</a>
+        <a href="/events" {{if eq .Nav "events"}}aria-current="page"{{end}}>Events</a>
         <a href="/health" {{if eq .Nav "health"}}aria-current="page"{{end}}>Health</a>
         <a href="/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>Settings</a>
       </nav>

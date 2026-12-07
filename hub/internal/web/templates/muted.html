@@ -1,0 +1,5 @@
+{{define "muted" -}}
+{{- with . -}}
+<p class="muted">Your bark alerts are muted {{if .Forever}}until you turn them back on{{else}}until {{day .Until}}, {{clock .Until}}{{end}}. <a href="/settings#alerts">Change</a></p>
+{{- end}}
+{{- end}}

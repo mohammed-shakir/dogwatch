@@ -1,6 +1,7 @@
 {{define "content"}}
 <h1>Log in</h1>
 <form method="post" action="/login" class="stack">
+  <input type="hidden" name="next" value="{{.Next}}" />
   <label>
     Username
     <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus />

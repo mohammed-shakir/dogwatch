@@ -7,6 +7,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -22,7 +23,7 @@ import (
 var templateFiles embed.FS
 
 // No inline script or style anywhere, so the policy needs no exceptions.
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; " +
 	"connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 type Config struct {
@@ -36,6 +37,7 @@ type Config struct {
 	// Switches monitoring on or off for an account; its error is for that
 	// person to read. Nil: monitoring can't be switched.
 	Toggle func(ctx context.Context, userID int64, on bool) error
+	Media  Media // nil: events show without snapshots or clips
 }
 
 type server struct {
@@ -54,6 +56,7 @@ type server struct {
 	healthReport HealthFunc
 	live         Live
 	toggle       func(ctx context.Context, userID int64, on bool) error
+	media        Media
 }
 
 func New(cfg Config) http.Handler {
@@ -70,6 +73,7 @@ func New(cfg Config) http.Handler {
 		healthReport: cfg.Health,
 		live:         cfg.Live,
 		toggle:       cfg.Toggle,
+		media:        cfg.Media,
 	}
 	if s.changed == nil {
 		s.changed = func() {}
@@ -100,6 +104,14 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /settings/push", s.authed(s.pushOn))
 	mux.HandleFunc("POST /settings/push/off", s.authed(s.pushOff))
 	mux.HandleFunc("POST /settings/push/{id}/test", s.authed(s.pushTest))
+	mux.HandleFunc("POST /settings/mute", s.authed(s.setMute))
+	mux.HandleFunc("GET /events", s.authed(s.events))
+	mux.HandleFunc("GET /events/sound/{id}", s.authed(s.soundEvent))
+	mux.HandleFunc("POST /events/sound/{id}/mute", s.authed(s.muteFromEvent))
+	mux.HandleFunc("GET /media/sound/{id}/snapshot.jpg", s.authed(s.snapshot))
+	mux.HandleFunc("GET /media/sound/{id}/clip.mp4", s.authed(s.clip))
+	mux.HandleFunc("GET /alerts/{id}", s.authed(s.openAlert))
+	mux.HandleFunc("POST /deliveries/{id}/received", s.received)
 	mux.HandleFunc("GET /static/{name}", serveStatic)
 	mux.HandleFunc("GET /manifest.webmanifest", serveRootFile("manifest.webmanifest", "application/manifest+json"))
 	mux.HandleFunc("GET /sw.js", serveRootFile("sw.js", "text/javascript; charset=utf-8"))
@@ -129,6 +141,11 @@ type page struct {
 	Push      *pushView // nil when notifications are off on the hub
 	Health    *Health
 	Live      LiveView
+	Refresh   int    // seconds until the page reloads itself; 0: never
+	Next      string // login form: where to go after
+	Mute      *MuteView
+	Events    []EventRow
+	Event     *EventView
 }
 
 type sessionRow struct {
@@ -143,11 +160,16 @@ func parsePages() (pages map[string]*template.Template, fragments *template.Temp
 		"clock":     func(t time.Time) string { return t.Local().Format("15:04") },
 		"stateName": func(s string) string { return stateNames[s] },
 		"soundName": func(s string) string { return soundNames[s] },
+		"kindName":  func(s string) string { return kindNames[s] },
+		"time":      func(t time.Time) string { return t.Local().Format("15:04:05") },
+		"day":       func(t time.Time) string { return t.Local().Format("Mon 2 Jan") },
+		"dbfs":      func(v *float64) string { return fmt.Sprintf("%.0f dBFS", *v) },
+		"clipIs":    func(c ClipStatus, name string) bool { return clipNames[c] == name },
 	}
 	pages = map[string]*template.Template{}
-	for _, name := range []string{"login", "home", "health", "settings"} {
+	for _, name := range []string{"login", "home", "health", "settings", "events", "event", "alert"} {
 		pages[name] = template.Must(template.New(name).Funcs(funcs).
-			ParseFS(templateFiles, "templates/layout.html", "templates/live.html", "templates/"+name+".html"))
+			ParseFS(templateFiles, "templates/layout.html", "templates/live.html", "templates/muted.html", "templates/"+name+".html"))
 	}
 	fragments = template.Must(template.New("fragments").Funcs(funcs).ParseFS(templateFiles, "templates/live.html"))
 	return pages, fragments
@@ -177,9 +199,20 @@ func (s *server) event(r *http.Request, at time.Time, userID int64, kind, detail
 	}
 }
 
-func (s *server) home(w http.ResponseWriter, _ *http.Request, a auth) {
-	s.render(w, http.StatusOK, "home", page{Title: "Live", Nav: "live", User: &a.user, Live: s.liveView()})
+func (s *server) home(w http.ResponseWriter, r *http.Request, a auth) {
+	mute, err := s.muteView(r.Context(), a.user.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, http.StatusOK, "home", page{Title: "Live", Nav: "live", User: &a.user, Live: s.liveView(), Mute: mute})
 }
+
+// The sounds as the event pages name them.
+var kindNames = map[string]string{"bark": "Barking", "whine": "Whining", "howl": "Howling"}
+
+var clipNames = map[ClipStatus]string{ClipWaiting: "waiting", ClipPreparing: "preparing", ClipReady: "ready",
+	ClipFailed: "failed", ClipNone: "none", ClipRemoved: "removed"}
 
 // switchMonitoring asks for monitoring on or off. The Live view follows the
 // switch; a switch that won't happen says why.
@@ -194,7 +227,8 @@ func (s *server) switchMonitoring(w http.ResponseWriter, r *http.Request, a auth
 		err = s.toggle(r.Context(), a.user.ID, to == "on")
 	}
 	if err != nil {
-		s.render(w, http.StatusConflict, "home", page{Title: "Live", Nav: "live", User: &a.user, Error: err.Error(), Live: s.liveView()})
+		mute, _ := s.muteView(r.Context(), a.user.ID)
+		s.render(w, http.StatusConflict, "home", page{Title: "Live", Nav: "live", User: &a.user, Error: err.Error(), Live: s.liveView(), Mute: mute})
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)

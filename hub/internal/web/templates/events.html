@@ -1,0 +1,20 @@
+{{define "content"}}
+<h1>Events</h1>
+{{- if .Events}}
+<ul class="events">
+  {{- range .Events}}
+  <li>
+    <a href="/events/sound/{{.ID}}">
+      <strong>{{kindName .Kind}}</strong>
+      <span>{{.Room}} · {{day .Start}}, {{time .Start}} · {{.Duration}}</span>
+      {{- with .Alert}}
+      <span class="tag">{{.}}</span>
+      {{- end}}
+    </a>
+  </li>
+  {{- end}}
+</ul>
+{{- else}}
+<p>Nothing heard in the last 3 days.</p>
+{{- end}}
+{{end}}

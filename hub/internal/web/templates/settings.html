@@ -27,6 +27,20 @@
   <p>Notifications are not set up on the hub.</p>
   {{- end}}
 </section>
+<section id="alerts">
+  <h2>Bark alerts</h2>
+  {{- with .Mute}}
+  {{template "muted" .}}
+  <form method="post" action="/settings/mute"><input type="hidden" name="for" value="on" /><button type="submit">Turn bark alerts back on</button></form>
+  {{- else}}
+  <p>Bark alerts are on for you. Notices about monitoring itself are never muted.</p>
+  <div class="actions">
+    <form method="post" action="/settings/mute"><input type="hidden" name="for" value="1h" /><button type="submit" class="secondary">Mute for 1 hour</button></form>
+    <form method="post" action="/settings/mute"><input type="hidden" name="for" value="8h" /><button type="submit" class="secondary">Mute for 8 hours</button></form>
+    <form method="post" action="/settings/mute"><input type="hidden" name="for" value="forever" /><button type="submit" class="secondary">Mute until I turn them back on</button></form>
+  </div>
+  {{- end}}
+</section>
 <section>
   <h2>Sessions</h2>
   <p>Logged in as {{.User.DisplayName}} ({{.User.Username}}).</p>
