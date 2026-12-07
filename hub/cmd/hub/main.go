@@ -402,6 +402,9 @@ func camera(args []string) error {
 		if c.Stream == "" {
 			c.Stream = key
 		}
+		if err := frigate.CheckStreamName(c.Stream); err != nil {
+			return err
+		}
 		st, err := open()
 		if err != nil {
 			return err
@@ -430,6 +433,11 @@ func camera(args []string) error {
 		for _, v := range []*string{ch.Room, ch.Name, ch.Stream} {
 			if v != nil && strings.TrimSpace(*v) == "" {
 				return errors.New("a room, name, or stream can't be empty")
+			}
+		}
+		if ch.Stream != nil {
+			if err := frigate.CheckStreamName(*ch.Stream); err != nil {
+				return err
 			}
 		}
 		st, err := open()

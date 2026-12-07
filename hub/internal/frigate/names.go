@@ -31,3 +31,13 @@ func CheckCameraName(name string) error {
 	}
 	return nil
 }
+
+// CheckStreamName reports whether name can be a go2rtc stream the hub asks
+// for. go2rtc turns a stream name it doesn't know into a source and connects
+// to it, so a name that could be a URL or a command never reaches it.
+func CheckStreamName(name string) error {
+	if !validName.MatchString(name) {
+		return errors.New("a stream name is letters, digits, dashes, and underscores, as in go2rtc's config")
+	}
+	return nil
+}

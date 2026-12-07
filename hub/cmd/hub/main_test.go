@@ -134,6 +134,8 @@ func TestCamera(t *testing.T) {
 		{"add", "-room", "Room", "events"},      // one of Frigate's topics
 		{"add", "cam4"},                         // no room
 		{"add", "-room", "Room", "-status", "on", "cam4"},
+		{"add", "-room", "Room", "-stream", "rtsp://cam4", "cam4"}, // not a go2rtc name
+		{"set", "-stream", "exec:sh", "cam1"},
 		{"set", "-status", "active", "cam9"}, // unknown
 		{"set", "-room", " ", "cam1"},
 		{"set", "cam1", "cam2"},

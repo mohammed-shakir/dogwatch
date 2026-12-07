@@ -64,6 +64,17 @@ func TestCheckCameraName(t *testing.T) {
 	}
 }
 
+func TestCheckStreamName(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"cam1": true, "living_room": true, "Hall-2": true, "events": true,
+		"": false, "rtsp://cam/1": false, "exec:sh": false, "ffmpeg:cam1#video=h264": false, "cam 1": false, "../x": false,
+	} {
+		if err := CheckStreamName(name); (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
 func TestParseStats(t *testing.T) {
 	s, err := ParseStats([]byte(`{"cameras":{"cam1":{"camera_fps":5.02,"process_fps":5,"skipped_fps":0.1,"detection_fps":0.7,"pid":12}},
 		"service":{"uptime":3600,"version":"0.18.3-a19e23a","storage":{}},"cpu_usages":{}}`))
