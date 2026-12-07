@@ -32,6 +32,10 @@ var settingDefs = []settingDef{
 	{"wake_after_s", 30, 1, 600, "s"},    // moving this long while resting: active again
 	{"hidden_after_s", 30, 1, 600, "s"},  // seen on no camera this long: not visible
 	{"sound_gap_s", 10, 1, 300, "s"},     // no detection this long ends a sound episode
+
+	// Both phones hear of a camera without a picture this long while
+	// monitoring is on.
+	{"outage_notice_after_s", 120, 10, 3600, "s"},
 }
 
 func lookupSetting(key string) (settingDef, bool) {

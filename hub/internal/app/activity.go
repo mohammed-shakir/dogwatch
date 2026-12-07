@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"dogwatch/hub/internal/engine"
+	"dogwatch/hub/internal/push"
 	"dogwatch/hub/internal/store"
 	"dogwatch/hub/internal/web"
 )
@@ -26,6 +27,8 @@ type activity struct {
 	eng    *engine.Engine
 	feed   *liveFeed
 
+	outages outageNotices
+
 	session int64
 	rooms   map[string]string      // each registered camera's room, by key
 	pending []store.ActivityChange // not stored yet
@@ -34,8 +37,15 @@ type activity struct {
 }
 
 func newActivity(st *store.Store) *activity {
-	return &activity{st: st, now: time.Now, inputs: make(chan engine.Input, inputBuffer), cmds: make(chan func(context.Context)),
+	a := &activity{st: st, now: time.Now, inputs: make(chan engine.Input, inputBuffer), cmds: make(chan func(context.Context)),
 		eng: engine.New(), feed: newLiveFeed(), rows: map[int64]int64{}}
+	a.outages.notify = func(push.Message) {}
+	a.outages.record = func(at time.Time, text string) {
+		if err := st.AddSystemEvent(context.Background(), at, "outage_notice", text); err != nil {
+			slog.Error("recording a system event failed", "err", err)
+		}
+	}
+	return a
 }
 
 // run first ends what a hub that stopped without ending it left open. When
@@ -50,6 +60,7 @@ func (a *activity) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			a.outages.end()
 			a.record(ctx, a.eng.Stop(a.now()))
 			cancel()
 			return
@@ -58,7 +69,7 @@ func (a *activity) run(ctx context.Context) {
 		case cmd := <-a.cmds:
 			cmd(ctx)
 		case <-t.C:
-			a.record(ctx, a.eng.Advance(a.now()))
+			a.advance(ctx, a.now())
 		}
 	}
 }
@@ -74,12 +85,14 @@ func (a *activity) start(ctx context.Context, at time.Time, session int64, camer
 	if err != nil {
 		return err
 	}
+	a.outages.end()
 	a.record(ctx, a.eng.Stop(at))
 	a.session, a.rooms = session, map[string]string{}
 	for _, c := range registry {
 		a.rooms[c.Key] = c.Room
 	}
 	a.eng.Start(at, engineSettings(set), cameras)
+	a.outages.begin(time.Duration(set.Get("outage_notice_after_s"))*time.Second, a.rooms, nil)
 	a.publish()
 	return nil
 }
@@ -90,6 +103,14 @@ func engineSettings(set store.Settings) engine.Settings {
 		HiddenAfter: sec("hidden_after_s"), SoundGap: sec("sound_gap_s")}
 }
 
+// advance moves the engine on to now, and tells of outages that have
+// lasted long enough. The engine has settled what happened only up to its
+// reorder window ago, so a camera back just in time isn't told as missing.
+func (a *activity) advance(ctx context.Context, now time.Time) {
+	a.record(ctx, a.eng.Advance(now))
+	a.outages.check(now.Add(-engine.Lateness))
+}
+
 // record stores the engine's changes, with any that failed to store before,
 // and publishes the Live view they change.
 func (a *activity) record(ctx context.Context, cs []engine.Change) {
@@ -97,6 +118,7 @@ func (a *activity) record(ctx context.Context, cs []engine.Change) {
 		a.publish()
 	}
 	for _, c := range cs {
+		a.outages.observe(c.At, c)
 		ac := store.ActivityChange{Ref: c.Ref, At: c.At, SessionID: a.session, Camera: c.Camera,
 			Detections: int64(c.Detections), PeakDBFS: c.PeakDBFS, MeanDBFS: c.MeanDBFS}
 		switch c.Kind {
@@ -134,24 +156,31 @@ func (a *activity) record(ctx context.Context, cs []engine.Change) {
 // begin starts the engine when monitoring turns on. The cameras that
 // haven't reported in are down from the start.
 func (a *activity) begin(ctx context.Context, at time.Time, session int64, cameras, down []string) {
-	a.do(ctx, func(ctx context.Context) {
-		if err := a.start(ctx, at, session, cameras); err != nil {
-			slog.Error("starting the activity engine failed", "err", err)
-			return
-		}
-		for _, c := range down {
-			a.eng.Add(engine.Input{Kind: engine.Coverage, At: at, Camera: c, Cause: engine.CameraOffline})
-		}
-	})
+	a.do(ctx, func(ctx context.Context) { a.startWith(ctx, at, session, cameras, down) })
+}
+
+func (a *activity) startWith(ctx context.Context, at time.Time, session int64, cameras, down []string) {
+	if err := a.start(ctx, at, session, cameras); err != nil {
+		slog.Error("starting the activity engine failed", "err", err)
+		return
+	}
+	for _, c := range down {
+		a.eng.Add(engine.Input{Kind: engine.Coverage, At: at, Camera: c, Cause: engine.CameraOffline})
+	}
+	// The turn-on notice named these.
+	a.outages.begin(a.outages.after, a.rooms, down)
 }
 
 // end stops the engine when someone asks for monitoring off.
 func (a *activity) end(ctx context.Context, at time.Time) {
-	a.do(ctx, func(ctx context.Context) {
-		a.record(ctx, a.eng.Stop(at))
-		a.session = 0
-		a.publish()
-	})
+	a.do(ctx, func(ctx context.Context) { a.stopNow(ctx, at) })
+}
+
+func (a *activity) stopNow(ctx context.Context, at time.Time) {
+	a.outages.end()
+	a.record(ctx, a.eng.Stop(at))
+	a.session = 0
+	a.publish()
 }
 
 func (a *activity) do(ctx context.Context, cmd func(context.Context)) {

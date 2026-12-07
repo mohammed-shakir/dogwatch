@@ -36,7 +36,10 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		cfg.Push, cfg.PushChanged = p.Sender, addresses.changed
 	}
 	watch := newFrigateWatch(st, c.Frigate)
+	notes := newNotices(st, c.Push.Sender)
+	background.Go(func() { notes.run(jobsCtx) })
 	act := newActivity(st)
+	act.outages.notify = notes.send
 	background.Go(func() { act.run(jobsCtx) })
 	if c.Broker.URL != "" {
 		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed, Inputs: act.inputs})
@@ -44,8 +47,6 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 	}
 	// Monitoring switches only with both ways to Frigate.
 	if watch.in != nil && c.Frigate != nil {
-		notes := newNotices(st, c.Push.Sender)
-		background.Go(func() { notes.run(jobsCtx) })
 		sw := newMonitoring(st, frigateLink{watch.in, c.Frigate}, act, notes.send, act.feed)
 		background.Go(func() { sw.run(jobsCtx) })
 		cfg.Toggle = sw.Request
