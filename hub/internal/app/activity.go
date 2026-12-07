@@ -26,7 +26,7 @@ type activity struct {
 	feed   *liveFeed
 
 	session int64
-	rooms   map[string]string      // the session's cameras' rooms, by key
+	rooms   map[string]string      // each registered camera's room, by key
 	pending []store.ActivityChange // not stored yet
 	rows    map[int64]int64        // the rows of open periods and episodes, by the engine's ref
 	failing bool
