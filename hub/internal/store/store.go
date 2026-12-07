@@ -76,6 +76,9 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	return s, nil
 }
 
+// Dir is the data directory, which is inside the encrypted container.
+func (s *Store) Dir() string { return s.dir }
+
 func (s *Store) Close() error {
 	return errors.Join(s.Raw.Close(), s.r.Close(), s.w.Close())
 }

@@ -3,10 +3,13 @@ package frigate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,9 +21,12 @@ type Client struct {
 	http *http.Client
 }
 
+// apiWait bounds every call but a clip's.
+const apiWait = 10 * time.Second
+
 func NewClient(base string, c *http.Client) *Client {
 	if c == nil {
-		c = &http.Client{Timeout: 10 * time.Second}
+		c = &http.Client{}
 	}
 	return &Client{base: strings.TrimSuffix(base, "/"), http: c}
 }
@@ -58,21 +64,99 @@ func (c *Client) Config(ctx context.Context) (*Config, error) {
 }
 
 func (c *Client) get(ctx context.Context, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
-	if err != nil {
-		return err
-	}
-	res, err := c.http.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, apiWait)
+	defer cancel()
+	res, err := c.open(ctx, path)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
-		return fmt.Errorf("frigate %s: %s", path, res.Status)
-	}
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(v)
 }
+
+// open sends a GET and returns a 200 response, whose body the caller closes.
+func (c *Client) open(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+		res.Body.Close()
+		return nil, &StatusError{Path: path, Status: res.StatusCode}
+	}
+	return res, nil
+}
+
+// StatusError is an answer other than 200.
+type StatusError struct {
+	Path   string
+	Status int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("frigate %s: %d %s", e.Path, e.Status, http.StatusText(e.Status))
+}
+
+// ErrTooLarge is a picture or clip over the size the hub takes.
+var ErrTooLarge = errors.New("frigate: larger than allowed")
+
+// Latest returns the camera's latest frame as a JPEG, at most max bytes.
+func (c *Client) Latest(ctx context.Context, camera string, max int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiWait)
+	defer cancel()
+	res, err := c.open(ctx, "/api/"+url.PathEscape(camera)+"/latest.jpg")
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
+	if err == nil && int64(len(b)) > max {
+		err = ErrTooLarge
+	}
+	return b, err
+}
+
+// RecordedUntil returns the end of the last recording segment that overlaps
+// from to to; zero if none does.
+func (c *Client) RecordedUntil(ctx context.Context, camera string, from, to time.Time) (time.Time, error) {
+	var segs []struct {
+		EndTime float64 `json:"end_time"`
+	}
+	q := url.Values{"after": {unix(from)}, "before": {unix(to)}}
+	if err := c.get(ctx, "/api/"+url.PathEscape(camera)+"/recordings?"+q.Encode(), &segs); err != nil {
+		return time.Time{}, err
+	}
+	var end float64
+	for _, s := range segs {
+		end = max(end, s.EndTime)
+	}
+	if end == 0 {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(int64(end * 1000)), nil
+}
+
+// Clip writes the recording from start to end, whole seconds, as an MP4 to
+// w: at most max bytes, read in one go. ctx bounds the whole download.
+func (c *Client) Clip(ctx context.Context, camera string, start, end int64, w io.Writer, max int64) error {
+	res, err := c.open(ctx, fmt.Sprintf("/api/%s/start/%d/end/%d/clip.mp4", url.PathEscape(camera), start, end))
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	n, err := io.Copy(w, io.LimitReader(res.Body, max+1))
+	if err == nil && n > max {
+		err = ErrTooLarge
+	}
+	return err
+}
+
+func unix(t time.Time) string { return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', 3, 64) }
 
 // ConnectedStreams names the go2rtc streams holding a connection to their
 // source. An idle source is listed with its url alone; a connected one also

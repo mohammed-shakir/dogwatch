@@ -26,6 +26,13 @@ type Config struct {
 
 // Serve runs the hub on ln until ctx is cancelled, then shuts down gracefully.
 func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) error {
+	var md *media // snapshots and clips come from Frigate
+	if c.Frigate != nil {
+		var err error
+		if md, err = newMedia(st, c.Frigate); err != nil {
+			return err
+		}
+	}
 	var background sync.WaitGroup
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	background.Go(func() { (&jobs{st: st, now: time.Now}).run(jobsCtx) })
@@ -42,6 +49,11 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 	act.outages.notify = notes.send
 	act.alerts = newBarkAlerts(st, c.Push.Sender)
 	background.Go(func() { act.alerts.run(jobsCtx) })
+	if md != nil {
+		md.base = jobsCtx
+		act.snap, cfg.Media = md.snapshot, md
+		background.Go(func() { md.run(jobsCtx) })
+	}
 	background.Go(func() { act.run(jobsCtx) })
 	if c.Broker.URL != "" {
 		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed, Inputs: act.inputs})
