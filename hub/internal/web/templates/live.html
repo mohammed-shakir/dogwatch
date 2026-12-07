@@ -4,8 +4,10 @@
   <p class="state"><strong>Turning on…</strong></p>
   {{- else if eq .Monitoring "turning_off"}}
   <p class="state"><strong>Turning off…</strong></p>
-  {{- else if ne .Monitoring "on"}}
+  {{- else if eq .Monitoring "off"}}
   <p class="state"><strong>Monitoring is off.</strong></p>
+  {{- else if ne .Monitoring "on"}}
+  <p class="state"><strong>Checking monitoring…</strong></p>
   {{- else if not .State}}
   <p class="state">
     <strong>Watching</strong>

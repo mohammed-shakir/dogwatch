@@ -36,7 +36,7 @@ func TestLivePage(t *testing.T) {
 		view LiveView
 		want []string
 	}{
-		{LiveView{}, []string{"Monitoring is off."}},
+		{LiveView{}, []string{"Checking monitoring…"}},
 		{LiveView{Monitoring: "off"}, []string{"Monitoring is off.", `name="to" value="on"`, "Turn monitoring on"}},
 		{LiveView{Monitoring: "turning_on", Problem: "Waiting for Frigate to switch the cameras on."},
 			[]string{"Turning on…", "Waiting for Frigate", `name="to" value="off"`}},
@@ -202,7 +202,7 @@ func TestUpdates(t *testing.T) {
 }
 
 func TestUpdatesEnd(t *testing.T) {
-	live := newFakeLive(LiveView{})
+	live := newFakeLive(LiveView{Monitoring: "off"})
 	h := newHarnessWith(t, Config{Password: cheap, Live: live})
 	h.addUser("alice", "correct horse battery")
 	b := h.browser()
