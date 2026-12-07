@@ -9,14 +9,17 @@ import (
 type Kind int
 
 const (
-	Other       Kind = iota // recorded as it is
-	Snapshot                // a JPEG of a detected object; never recorded
-	RMS                     // per-second loudness as RMS; dropped, since dBFS carries it
-	DBFS                    // per-second loudness; kept compact as an audio level
-	StatsUpdate             // every minute; becomes health samples
-	Available               // Frigate online, offline, or stopped
-	Profile                 // the active profile, retained
-	Status                  // a camera role's status: online, offline, or disabled
+	Other           Kind = iota // recorded as it is
+	Snapshot                    // a JPEG of a detected object; never recorded
+	RMS                         // per-second loudness as RMS; dropped, since dBFS carries it
+	DBFS                        // per-second loudness; kept compact as an audio level
+	StatsUpdate                 // every minute; becomes health samples
+	Available                   // Frigate online, offline, or stopped
+	Profile                     // the active profile, retained
+	Status                      // a camera role's status: online, offline, or disabled
+	Event                       // a tracked object started, changed, or ended
+	AudioDetections             // the sounds every camera hears now, about once a second while one does
+	Motion                      // a camera's motion started (ON) or stopped (OFF)
 )
 
 // Topic is a sorted topic: its kind, and the camera it is about, if known.
@@ -61,6 +64,10 @@ func (s *Sorter) Sort(topic string, payload []byte) Topic {
 			return Topic{Kind: StatsUpdate}
 		case "profile/state":
 			return Topic{Kind: Profile}
+		case "events":
+			return Topic{Kind: Event, Camera: payloadCamera(payload)}
+		case "audio_detections":
+			return Topic{Kind: AudioDetections}
 		}
 		return Topic{Camera: payloadCamera(payload)}
 	}
@@ -72,6 +79,9 @@ func (s *Sorter) Sort(topic string, payload []byte) Topic {
 	}
 	if len(parts) == 3 && parts[1] == "audio" && parts[2] == "dBFS" {
 		return Topic{Kind: DBFS, Camera: first}
+	}
+	if len(parts) == 2 && parts[1] == "motion" {
+		return Topic{Kind: Motion, Camera: first}
 	}
 	if len(parts) == 3 && parts[1] == "status" && slices.Contains([]string{"audio", "detect", "record"}, parts[2]) {
 		return Topic{Kind: Status, Camera: first, Role: parts[2]}
