@@ -19,6 +19,11 @@ services:
       - duckdns_token
     # Anything written outside the bind mounts would land unencrypted on the card.
     read_only: true
+    # No core files, in every service. The Pi's kernel writes a crashing
+    # process's memory to a file in its working directory, which can be on the
+    # card, and containers inherit an unlimited core size from containerd.
+    ulimits:
+      core: 0
     cpus: 0.5
     mem_limit: 128m
     blkio_config:
@@ -63,6 +68,8 @@ services:
     secrets:
       # Owned by 10001 with mode 400: a file secret keeps its owner and mode.
       - mqtt_hub_password
+    ulimits:
+      core: 0
     cpus: 0.5
     mem_limit: 160m
     pids_limit: 64
@@ -107,6 +114,8 @@ services:
         target: /mosquitto/log
         tmpfs:
           size: 1m
+    ulimits:
+      core: 0
     cpus: 0.25
     mem_limit: 32m
     pids_limit: 16
@@ -168,6 +177,8 @@ services:
       # Frigate reads secrets named FRIGATE_* as config variables.
       - source: mqtt_frigate_password
         target: FRIGATE_MQTT_PASSWORD
+    ulimits:
+      core: 0
     cpus: 3
     mem_limit: 1800m
     blkio_config:
