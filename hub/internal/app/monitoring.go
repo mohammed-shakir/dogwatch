@@ -31,6 +31,10 @@ const (
 	switchWithin = time.Minute
 	resumeWithin = 5 * time.Minute // when the hub starts, Frigate may be starting too
 	resendEvery  = 15 * time.Second
+	// A running camera reports at least every 10 s (Frigate's ffmpeg
+	// retry_interval); a camera that starts disabled never reports.
+	hearWithin = 15 * time.Second
+	watchEvery = 10 * time.Second // how often go2rtc's streams are read while off
 )
 
 // frigateSwitch is what switching needs from Frigate.
@@ -88,6 +92,8 @@ type monitoring struct {
 	sentAt    time.Time // the last command for this switch; zero if none went out
 	late      bool      // both phones heard that the switch is late
 	problem   string    // why it hasn't happened yet, as a sentence
+	resumed   bool      // a turn-on the hub carries on after a restart; it never gives up
+	watchedAt time.Time // when go2rtc's streams were last read while off
 }
 
 func newMonitoring(st *store.Store, fr frigateSwitch, eng engineSwitch, notify func(push.Message), feed *liveFeed) *monitoring {
@@ -131,14 +137,17 @@ func (m *monitoring) run(ctx context.Context) {
 // resume picks up where the last hub left off. A session it left running
 // ends, at its last health sample if it stopped without ending it, and the
 // hub starts a new one; a switch it left under way goes on. When the hub
-// can't tell, monitoring is off.
+// can't tell, monitoring is off, and both phones hear it.
 func (m *monitoring) resume(ctx context.Context) {
 	now := m.now()
 	m.switchTo(false, now, 0, now.Add(resumeWithin))
-	m.refreshCameras(ctx)
+	if err := m.refreshCameras(ctx); err != nil {
+		m.notResumed(ctx, "reading the camera registry", err)
+		return
+	}
 	last, ok, err := m.st.LatestMonitoring(ctx)
 	if err != nil {
-		slog.Error("reading the monitoring sessions failed", "err", err)
+		m.notResumed(ctx, "reading the monitoring sessions", err)
 		return
 	}
 	switch {
@@ -146,21 +155,30 @@ func (m *monitoring) resume(ctx context.Context) {
 	case last.Open() && !last.EndRequestedAt.IsZero():
 		m.session, m.by = last.ID, last.EndRequestedBy
 	case last.Open() && last.StartedAt.IsZero():
-		m.on, m.session, m.by = true, last.ID, last.StartedBy
+		m.on, m.session, m.by, m.resumed = true, last.ID, last.StartedBy, true
 	case last.ResumesOn():
 		if last.Open() {
 			if err := m.st.EndMonitoring(ctx, last.ID, time.Time{}, "hub_down"); err != nil {
-				slog.Error("ending the last session failed", "err", err)
+				m.notResumed(ctx, "ending the last session", err)
 				return
 			}
 		}
 		id, err := m.st.RequestMonitoring(ctx, now, 0, cameraIDs(active(m.cameras)))
 		if err != nil {
-			slog.Error("starting a session failed", "err", err)
+			m.notResumed(ctx, "starting a session", err)
 			return
 		}
-		m.on, m.session = true, id
+		m.on, m.session, m.resumed = true, id, true
 	}
+}
+
+// notResumed leaves monitoring off when the hub can't tell how it was.
+func (m *monitoring) notResumed(ctx context.Context, what string, err error) {
+	if ctx.Err() != nil {
+		return // the hub is stopping
+	}
+	slog.Error(what+" failed", "err", err)
+	m.notify(notice("Monitoring couldn't be restored after the hub restarted, so it is off. Turn it on again if it should be on."))
 }
 
 // stop ends a running session as the hub shuts down. Frigate's cameras stay
@@ -239,7 +257,7 @@ func (m *monitoring) failed(what string, err error) error {
 
 func (m *monitoring) switchTo(on bool, now time.Time, by int64, deadline time.Time) {
 	m.on, m.confirmed, m.by, m.deadline = on, false, by, deadline
-	m.sentAt, m.late, m.problem = time.Time{}, false, ""
+	m.sentAt, m.late, m.problem, m.resumed = time.Time{}, false, "", false
 }
 
 func (m *monitoring) check(ctx context.Context) {
@@ -299,7 +317,7 @@ func (m *monitoring) checkOn(ctx context.Context, now time.Time, s ingest.State)
 	case switched:
 		m.turnedOn(ctx, now, reporting, missing)
 		return
-	case m.by != 0:
+	case m.by != 0 && !m.resumed:
 		m.failedOn(ctx, now, s)
 		return
 	case !m.late:
@@ -350,9 +368,9 @@ func (m *monitoring) failedOn(ctx context.Context, now time.Time, s ingest.State
 
 // Monitoring is off once Frigate is in the "off" profile, no camera runs,
 // and go2rtc holds no connection to any camera, such as a live view's. The
-// hub keeps trying however long that takes. While Frigate is down no camera
-// runs, so a check the hub started itself isn't late then; while the broker
-// is down, the hub can't tell.
+// hub keeps trying however long that takes. While Frigate is stopped no
+// camera runs, so a check the hub started itself isn't late then; when the
+// broker has lost Frigate or the hub, the hub can't tell.
 func (m *monitoring) checkOff(ctx context.Context, now time.Time, s ingest.State) {
 	up := s.Broker && s.Frigate == "online"
 	var running []string
@@ -363,18 +381,36 @@ func (m *monitoring) checkOff(ctx context.Context, now time.Time, s ingest.State
 	}
 	slices.Sort(running)
 	if m.confirmed {
-		if !up || (s.Profile == "" || s.Profile == "off") && len(running) == 0 {
+		var drift string
+		switch {
+		case up && (s.Profile != "" && s.Profile != "off" || len(running) > 0):
+			// Something turned cameras on, such as Frigate starting
+			// without its saved profile.
+			drift = fmt.Sprintf("profile %q, %d cameras running", s.Profile, len(running))
+		case now.Sub(m.watchedAt) >= watchEvery:
+			// Or something reads a camera's stream. A read Frigate doesn't
+			// answer changes nothing: it may be stopped.
+			m.watchedAt = now
+			if connected, _ := m.streams(ctx); len(connected) > 0 {
+				drift = fmt.Sprintf("%d streams connected", len(connected))
+			}
+		}
+		if drift == "" {
 			return
 		}
-		// Something turned cameras on, such as Frigate starting without
-		// its saved profile.
-		m.event(now, "monitoring_drift", fmt.Sprintf("profile %q, %d cameras running", s.Profile, len(running)))
+		m.event(now, "monitoring_drift", drift)
 		m.switchTo(false, now, 0, now.Add(switchWithin))
+	}
+	// After the hub or Frigate (re)connects, a running camera may not have
+	// reported yet.
+	heard := s.BrokerSince
+	if s.FrigateSince.After(heard) {
+		heard = s.FrigateSince
 	}
 	switch {
 	case !up:
 		m.problem = frigateProblem(s)
-		if m.by == 0 && s.Broker && m.deadline.Before(now.Add(switchWithin)) {
+		if m.by == 0 && s.Broker && s.Frigate == "stopped" && m.deadline.Before(now.Add(switchWithin)) {
 			m.deadline = now.Add(switchWithin)
 		}
 	case s.Profile != "off":
@@ -382,10 +418,10 @@ func (m *monitoring) checkOff(ctx context.Context, now time.Time, s ingest.State
 		m.resend(now, "off")
 	case len(running) > 0:
 		m.problem = m.roomsOf(running, func(c store.Camera) string { return c.Key }) + " didn't turn off."
+	case now.Sub(heard) < hearWithin:
+		m.problem = "Waiting to hear from every camera."
 	default:
-		streamCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		connected, err := m.fr.ConnectedStreams(streamCtx)
-		cancel()
+		connected, err := m.streams(ctx)
 		switch {
 		case err != nil:
 			m.problem = "Frigate didn't say whether any camera is still connected."
@@ -435,6 +471,13 @@ func (m *monitoring) resend(now time.Time, profile string) {
 	}
 }
 
+// streams names the go2rtc streams holding a connection to a camera.
+func (m *monitoring) streams(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return m.fr.ConnectedStreams(ctx)
+}
+
 func (m *monitoring) refreshCameras(ctx context.Context) error {
 	cams, err := m.st.Cameras(ctx)
 	if err != nil {
@@ -481,8 +524,10 @@ func frigateProblem(s ingest.State) string {
 	switch {
 	case !s.Broker:
 		return "The hub can't reach the message broker."
-	case s.Frigate != "online":
+	case s.Frigate == "stopped":
 		return "Frigate isn't running."
+	case s.Frigate != "online":
+		return "The hub can't reach Frigate."
 	}
 	return ""
 }

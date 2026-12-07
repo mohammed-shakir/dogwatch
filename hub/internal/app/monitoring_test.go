@@ -77,6 +77,13 @@ func (f *frigateFake) set(change func(s *ingest.State)) {
 	change(&f.state)
 }
 
+// connect sets the go2rtc streams that hold a connection.
+func (f *frigateFake) connect(streams ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streams = streams
+}
+
 func (f *frigateFake) commands() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -414,7 +421,8 @@ func TestSwitchRefusals(t *testing.T) {
 			want   string
 		}{
 			{func(st *ingest.State) {}, `Monitoring can't turn on. Frigate's "off" profile doesn't turn off Room cam2.`},
-			{func(st *ingest.State) { st.Frigate = "offline" }, "Monitoring can't turn on. Frigate isn't running."},
+			{func(st *ingest.State) { st.Frigate = "offline" }, "Monitoring can't turn on. The hub can't reach Frigate."},
+			{func(st *ingest.State) { st.Frigate = "stopped" }, "Monitoring can't turn on. Frigate isn't running."},
 			{func(st *ingest.State) { st.Broker = false }, "Monitoring can't turn on. The hub can't reach the message broker."},
 		} {
 			s.fr.set(c.change)
@@ -519,6 +527,43 @@ func TestSwitchResumes(t *testing.T) {
 		})
 	})
 
+	// A person's turn-on that the hub carries on doesn't give up either.
+	t.Run("turning on, late", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1")
+			s.st.RequestMonitoring(ctx, at(0), s.alice, []int64{1})
+			s.wait(10 * time.Second)
+			s.start()
+			defer s.stop()
+			s.wait(10 * time.Minute)
+			s.checkState("turning_on: Waiting for Frigate to switch the cameras on.")
+			s.fr.set(func(st *ingest.State) { running(st, "none", "online", "cam1") })
+			s.wait(time.Second)
+			s.checkState("on")
+			s.check("sessions", s.sessions(), []string{"1 1 0s 611s - - -"})
+			s.check("notices", s.notices(), []string{
+				"310s Monitoring isn't back on yet. Waiting for Frigate to switch the cameras on. The hub keeps trying.",
+				"611s Monitoring is on. Alice turned it on."})
+		})
+	})
+
+	// When the hub can't read how monitoring was, it turns it off and says so.
+	t.Run("records unreadable", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1")
+			s.fr.set(func(st *ingest.State) { running(st, "none", "online", "cam1") })
+			s.fr.obeys("cam1")
+			s.st.Close()
+			s.start()
+			defer s.stop()
+			s.wait(5 * time.Second)
+			s.checkState("off")
+			s.check("commands", s.fr.commands(), []string{"0s off"})
+			s.check("notices", s.notices(), []string{
+				"0s Monitoring couldn't be restored after the hub restarted, so it is off. Turn it on again if it should be on."})
+		})
+	})
+
 	t.Run("turning off", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := newSwitchTest(t, "cam1")
@@ -545,7 +590,7 @@ func TestSwitchResumes(t *testing.T) {
 			id, _ := s.st.RequestMonitoring(ctx, at(0), s.alice, []int64{1})
 			s.st.ConfirmMonitoring(ctx, id, at(3), []int64{1})
 			s.st.EndMonitoring(ctx, id, at(5), "restart")
-			s.fr.set(func(st *ingest.State) { st.Frigate = "offline" })
+			s.fr.set(func(st *ingest.State) { st.Frigate = "stopped" })
 			s.start()
 			defer s.stop()
 			s.wait(10 * time.Minute)
@@ -560,10 +605,10 @@ func TestSwitchResumes(t *testing.T) {
 		})
 	})
 
-	t.Run("off, Frigate down", func(t *testing.T) {
+	t.Run("off, Frigate stopped", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := newSwitchTest(t, "cam1")
-			s.fr.set(func(st *ingest.State) { st.Frigate = "offline" })
+			s.fr.set(func(st *ingest.State) { st.Frigate = "stopped" })
 			s.start()
 			defer s.stop()
 			s.wait(10 * time.Minute)
@@ -572,6 +617,20 @@ func TestSwitchResumes(t *testing.T) {
 			s.wait(time.Second)
 			s.checkState("off")
 			s.check("notices", s.notices(), nil)
+		})
+	})
+
+	// When the broker has lost Frigate, its cameras may still run.
+	t.Run("off, Frigate unreachable", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1")
+			s.fr.set(func(st *ingest.State) { st.Frigate = "offline" })
+			s.start()
+			defer s.stop()
+			s.wait(5 * time.Minute)
+			s.checkState("turning_off: The hub can't reach Frigate.")
+			s.check("notices", s.notices(), []string{
+				"300s Monitoring is off, but a camera may be on. The hub can't reach Frigate. The hub keeps trying."})
 		})
 	})
 
@@ -586,6 +645,49 @@ func TestSwitchResumes(t *testing.T) {
 			s.checkState("turning_off: The hub can't reach the message broker.")
 			s.check("notices", s.notices(), []string{
 				"300s Monitoring is off, but a camera may be on. The hub can't reach the message broker. The hub keeps trying."})
+		})
+	})
+
+	// After the hub or Frigate connects, a camera that runs reports within
+	// 10 seconds; its silence until then isn't off.
+	t.Run("off, statuses not heard yet", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1", "cam2")
+			s.fr.set(func(st *ingest.State) { st.BrokerSince, st.FrigateSince = time.Now(), time.Now() })
+			s.start()
+			defer s.stop()
+			s.checkState("turning_off: Waiting to hear from every camera.")
+			s.wait(8 * time.Second)
+			s.fr.set(func(st *ingest.State) { running(st, "off", "online", "cam2") })
+			s.wait(10 * time.Second)
+			s.checkState("turning_off: Room cam2 didn't turn off.")
+			s.fr.set(func(st *ingest.State) { running(st, "off", "disabled", "cam2") })
+			s.wait(time.Second)
+			s.checkState("off")
+			s.check("notices", s.notices(), nil)
+		})
+	})
+
+	// Something reads a camera's stream while monitoring is off.
+	t.Run("off, a stream connects", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1")
+			s.start()
+			defer s.stop()
+			s.wait(5 * time.Second)
+			s.fr.connect("cam1")
+			s.wait(10 * time.Second)
+			s.checkState("turning_off: Something is still connected to Room cam1.")
+			s.wait(time.Minute)
+			s.fr.connect()
+			s.wait(time.Second)
+			s.checkState("off")
+			s.check("notices", s.notices(), []string{
+				"71s Monitoring is off, but a camera may be on. Something is still connected to Room cam1. The hub keeps trying.",
+				"76s Monitoring is off now."})
+			s.check("events", queryDir(t, s.dir, "SELECT detail FROM system_event WHERE kind = 'monitoring_drift'"),
+				[]string{"1 streams connected"})
+			s.check("commands", s.fr.commands(), nil)
 		})
 	})
 
