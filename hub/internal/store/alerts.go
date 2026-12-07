@@ -131,22 +131,32 @@ func (s *Store) DeliveryReceived(ctx context.Context, at time.Time, userID, id i
 	return nil
 }
 
+// OpenedAlert is an alert a person opened.
+type OpenedAlert struct {
+	Episode     int64 // its sound episode; 0 if it isn't linked yet
+	TriggeredAt time.Time
+	Label       string
+}
+
 // OpenAlert records that a person opened an alert, on each of their
-// deliveries not opened yet. It returns the alert's sound episode, 0 if it
-// isn't linked yet.
-func (s *Store) OpenAlert(ctx context.Context, at time.Time, userID, id int64) (int64, error) {
+// deliveries not opened yet.
+func (s *Store) OpenAlert(ctx context.Context, at time.Time, userID, id int64) (OpenedAlert, error) {
+	var a OpenedAlert
 	var episode sql.NullInt64
-	err := s.w.QueryRowContext(ctx, "SELECT sound_episode_id FROM alert WHERE id = ?", id).Scan(&episode)
+	var triggered int64
+	err := s.w.QueryRowContext(ctx, "SELECT sound_episode_id, triggered_at, label FROM alert WHERE id = ?", id).
+		Scan(&episode, &triggered, &a.Label)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+		return a, ErrNotFound
 	}
 	if err != nil {
-		return 0, err
+		return a, err
 	}
+	a.Episode, a.TriggeredAt = episode.Int64, time.UnixMilli(triggered)
 	_, err = s.w.ExecContext(ctx, `
 		UPDATE alert_delivery SET opened_at = ? WHERE alert_id = ? AND user_id = ? AND opened_at IS NULL`,
 		at.UnixMilli(), id, userID)
-	return episode.Int64, err
+	return a, err
 }
 
 func cmpErr(err, otherwise error) error {

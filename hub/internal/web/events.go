@@ -92,8 +92,12 @@ func (s *server) events(w http.ResponseWriter, r *http.Request, a auth) {
 }
 
 // The clip and snapshot are what may still change, so the page refreshes
-// until they are settled.
-const eventRefresh = 10
+// until they are settled. The snapshot is taken as the episode starts; one
+// that isn't there a minute later isn't coming.
+const (
+	eventRefresh = 10
+	snapshotWait = time.Minute
+)
 
 func (s *server) soundEvent(w http.ResponseWriter, r *http.Request, a auth) {
 	ep, ok := s.episode(w, r)
@@ -112,7 +116,9 @@ func (s *server) soundEvent(w http.ResponseWriter, r *http.Request, a auth) {
 		s.fail(w, err)
 		return
 	}
-	if v.Clip == ClipWaiting || v.Clip == ClipPreparing || v.Clip == ClipFailed || s.media != nil && !v.Snapshot && v.Clip != ClipRemoved {
+	clipComing := v.Clip == ClipWaiting || v.Clip == ClipPreparing || v.Clip == ClipFailed
+	snapshotComing := s.media != nil && !v.Snapshot && v.Clip != ClipReady && s.now().Sub(ep.Start) < snapshotWait
+	if clipComing || snapshotComing {
 		p.Refresh = eventRefresh
 	}
 	s.render(w, http.StatusOK, "event", p)
@@ -177,14 +183,17 @@ func (s *server) serveMedia(w http.ResponseWriter, r *http.Request, contentType 
 }
 
 // openAlert is where a push leads: it records that this person opened it,
-// and goes on to the alert's event once the engine has started it.
+// and goes on to the alert's event once the engine has started it, which
+// takes seconds. An alert still without one after alertWait never gets one.
+const alertWait = 30 * time.Second
+
 func (s *server) openAlert(w http.ResponseWriter, r *http.Request, a auth) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		http.NotFound(w, r)
 		return
 	}
-	episode, err := s.st.OpenAlert(r.Context(), s.now(), a.user.ID, id)
+	opened, err := s.st.OpenAlert(r.Context(), s.now(), a.user.ID, id)
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -193,11 +202,15 @@ func (s *server) openAlert(w http.ResponseWriter, r *http.Request, a auth) {
 		s.fail(w, err)
 		return
 	}
-	if episode != 0 {
-		http.Redirect(w, r, fmt.Sprintf("/events/sound/%d", episode), http.StatusSeeOther)
+	if opened.Episode != 0 {
+		http.Redirect(w, r, fmt.Sprintf("/events/sound/%d", opened.Episode), http.StatusSeeOther)
 		return
 	}
-	s.render(w, http.StatusOK, "alert", page{Title: "Alert", Nav: "events", User: &a.user, Refresh: 2})
+	p := page{Title: "Alert", Nav: "events", User: &a.user, Alert: &opened}
+	if s.now().Sub(opened.TriggeredAt) < alertWait {
+		p.Refresh = 2
+	}
+	s.render(w, http.StatusOK, "alert", p)
 }
 
 // received records that a push arrived on a phone, on the hub's clock. The

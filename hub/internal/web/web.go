@@ -146,6 +146,7 @@ type page struct {
 	Mute      *MuteView
 	Events    []EventRow
 	Event     *EventView
+	Alert     *store.OpenedAlert // an alert without its event
 }
 
 type sessionRow struct {

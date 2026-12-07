@@ -1,4 +1,11 @@
 {{define "content"}}
 <h1>Alert</h1>
+{{- with .Alert}}
+{{- if $.Refresh}}
 <p>Opening the event…</p>
+{{- else}}
+<p>“{{.Label}}”, {{day .TriggeredAt}}, {{time .TriggeredAt}}. The hub has no sound event for it.</p>
+<p><a href="/events">Events</a></p>
+{{- end}}
+{{- end}}
 {{end}}

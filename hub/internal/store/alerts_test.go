@@ -247,8 +247,9 @@ func TestDeliveryResultsAndOpening(t *testing.T) {
 	}
 
 	// Opening marks only the opener's deliveries, once.
-	if got, err := f.st.OpenAlert(ctx, at(20), f.alice, a.ID); err != nil || got != ep {
-		t.Fatalf("open: %d %v", got, err)
+	if got, err := f.st.OpenAlert(ctx, at(20), f.alice, a.ID); err != nil || got.Episode != ep ||
+		!got.TriggeredAt.Equal(at(12)) || got.Label != "Barking in Room cam1" {
+		t.Fatalf("open: %+v %v", got, err)
 	}
 	f.st.OpenAlert(ctx, at(40), f.alice, a.ID)
 	if _, err := f.st.OpenAlert(ctx, at(20), f.alice, 999); !errors.Is(err, ErrNotFound) {

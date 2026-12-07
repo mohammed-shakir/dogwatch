@@ -135,6 +135,32 @@ func TestEventPageWhileTheClipComes(t *testing.T) {
 	}
 }
 
+// The page waits for a missing snapshot only in the episode's first minute,
+// and never while it shows the clip.
+func TestEventPageWithoutSnapshot(t *testing.T) {
+	h := newEventHarness(t)
+	os.Remove(filepath.Join(h.media.dir, "snap"))
+	h.media.status = ClipNone
+	r := h.do(h.aliceC, "GET", "/events/sound/1", nil)
+	expect(t, "an hour old", r, 200, "No snapshot.")
+	if strings.Contains(r.body, "refresh") {
+		t.Error("an hour-old episode waits for its snapshot")
+	}
+	if err := h.st.WriteActivity(context.Background(), []store.ActivityChange{
+		{Kind: store.EpisodeOpened, Ref: 3, At: h.clock.now().Add(-20 * time.Second), Camera: "cam1", Sound: "bark", Detections: 1},
+	}, map[int64]int64{}); err != nil {
+		t.Fatal(err)
+	}
+	r = h.do(h.aliceC, "GET", "/events/sound/3", nil)
+	expect(t, "20 s old", r, 200, "No snapshot.", `<meta http-equiv="refresh" content="10" />`)
+	h.media.status = ClipReady
+	r = h.do(h.aliceC, "GET", "/events/sound/3", nil)
+	expect(t, "20 s old, clip ready", r, 200, "<video")
+	if strings.Contains(r.body, "refresh") {
+		t.Error("the page refreshes under a playing clip")
+	}
+}
+
 // Media is served whole or in ranges, kept out of the phone's cache, and
 // only with a session.
 func TestMediaServing(t *testing.T) {
@@ -189,6 +215,13 @@ func TestOpenAlert(t *testing.T) {
 	}
 	r = h.do(h.aliceC, "GET", fmt.Sprintf("/alerts/%d", a.ID), nil)
 	expect(t, "unlinked alert", r, 200, `<meta http-equiv="refresh" content="2" />`, "Opening the event")
+	// One that never gets its episode stops waiting and says so.
+	h.clock.add(30 * time.Second)
+	r = h.do(h.aliceC, "GET", fmt.Sprintf("/alerts/%d", a.ID), nil)
+	expect(t, "alert without an event", r, 200, "Barking in Kitchen", "no sound event", `href="/events"`)
+	if strings.Contains(r.body, "refresh") {
+		t.Error("an alert without an event refreshes")
+	}
 }
 
 // A phone reports a push arrived, on the hub's clock; only for its own
