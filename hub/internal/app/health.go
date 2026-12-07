@@ -45,7 +45,7 @@ type monitor struct {
 	certAt  time.Time
 	certEnd time.Time
 	certErr error
-	dropped int64
+	dropped [2]int64 // messages, engine inputs
 	failing bool
 }
 
@@ -97,13 +97,18 @@ func (m *monitor) tick(ctx context.Context) {
 	m.mu.Unlock()
 
 	if m.state != nil {
-		dropped := m.state().Dropped
-		if n := dropped - m.dropped; n > 0 {
-			if err := m.st.AddSystemEvent(ctx, now, "raw_dropped", fmt.Sprintf("%d messages", n)); err != nil {
-				slog.Error("recording a system event failed", "err", err)
+		s := m.state()
+		for i, d := range []struct {
+			kind, what string
+			n          int64
+		}{{"raw_dropped", "messages", s.Dropped}, {"inputs_dropped", "engine inputs", s.InputsDropped}} {
+			if n := d.n - m.dropped[i]; n > 0 {
+				if err := m.st.AddSystemEvent(ctx, now, d.kind, fmt.Sprintf("%d %s", n, d.what)); err != nil {
+					slog.Error("recording a system event failed", "err", err)
+				}
 			}
+			m.dropped[i] = d.n
 		}
-		m.dropped = dropped
 	}
 }
 

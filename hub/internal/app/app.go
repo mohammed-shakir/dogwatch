@@ -36,8 +36,10 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		cfg.Push, cfg.PushChanged = p.Sender, addresses.changed
 	}
 	watch := newFrigateWatch(st, c.Frigate)
+	act := newActivity(st)
+	background.Go(func() { act.run(jobsCtx) })
 	if c.Broker.URL != "" {
-		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed})
+		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed, Inputs: act.inputs})
 		background.Go(func() { watch.in.Run(jobsCtx) })
 	}
 	background.Go(func() { watch.run(jobsCtx) })

@@ -51,7 +51,13 @@ func newMonitorHarness(t *testing.T, fr *frigate.Client) *monitorHarness {
 
 func (h *monitorHarness) query(t *testing.T, q string, args ...any) []string {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dir, "hub.db")+"?mode=ro")
+	return queryDir(t, h.dir, q, args...)
+}
+
+// queryDir reads the store in dir as text, a row per string.
+func queryDir(t *testing.T, dir, q string, args ...any) []string {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "hub.db")+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +89,8 @@ func TestMonitorSamples(t *testing.T) {
 			"cam1": {"audio": "disabled", "detect": "disabled", "record": "online"},
 			"cam3": {"record": "offline"},
 		},
-		Dropped: 5,
+		Dropped:       5,
+		InputsDropped: 3,
 	}
 	h.run0(ctx)
 	h.at = t0.Add(time.Minute)
@@ -100,7 +107,7 @@ func TestMonitorSamples(t *testing.T) {
 	if want := []string{"cam1 disabled 5.0/0.5/0.25", "cam3 offline -"}; !slices.Equal(cams, want) {
 		t.Errorf("camera rows: %q, want %q", cams, want)
 	}
-	if ev := h.query(t, "SELECT detail FROM system_event WHERE kind = 'raw_dropped'"); !slices.Equal(ev, []string{"5 messages"}) {
+	if ev := h.query(t, "SELECT detail FROM system_event WHERE kind LIKE '%dropped' ORDER BY id"); !slices.Equal(ev, []string{"5 messages", "3 engine inputs"}) {
 		t.Errorf("dropped events: %q", ev)
 	}
 
