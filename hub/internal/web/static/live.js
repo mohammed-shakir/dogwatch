@@ -16,6 +16,7 @@ if (player) {
   }
   const retryAfter = [1000, 3000, 10000];
   const offText = "Live video plays only while monitoring is on.";
+  const waitText = "Live video starts again once monitoring is on.";
 
   let camera = null; // the camera wanted, as its button names it; null when stopped
   let run = null; // the connection playing now
@@ -46,8 +47,9 @@ if (player) {
     };
   }
 
-  const monitoringOn = () =>
-    document.getElementById("live")?.dataset.monitoring === "on";
+  // off, turning_on, on, or turning_off; empty while the hub is still checking
+  const monitoring = () => document.getElementById("live")?.dataset.monitoring;
+  const goingOff = (state) => state === "off" || state === "turning_off";
 
   const say = (text) => {
     status.textContent = text;
@@ -100,6 +102,7 @@ if (player) {
       queue: [],
       url: "",
       shown: false, // a frame has been shown; waits before it are opening, not stalls
+      shownAt: 0,
     };
     run = r;
     r.ms.addEventListener("sourceopen", () => feed(r), { once: true });
@@ -122,10 +125,10 @@ if (player) {
       if (run !== r) {
         return;
       }
-      r.shown = true;
-      retries = 0;
-      say("");
       const now = performance.now();
+      r.shown = true;
+      r.shownAt = now;
+      say("");
       s.firstAt ||= now;
       if (s.tapAt) {
         opens.push((now - s.tapAt) / 1000);
@@ -155,7 +158,9 @@ if (player) {
       if (run !== r) {
         return;
       }
-      if (res.status >= 500) {
+      // 409 is also what a hub that has just restarted says until it has
+      // confirmed monitoring is on again.
+      if (res.status >= 500 || res.status === 409) {
         lost(r, text);
       } else {
         stop(text || "Live video stopped.");
@@ -264,6 +269,11 @@ if (player) {
 
   function tick() {
     const r = run;
+    // Retries start over only once a stream has played a while, so two
+    // pages taking the stream from each other give up.
+    if (r && r.shown && performance.now() - r.shownAt >= 10000) {
+      retries = 0;
+    }
     if (r && r.sb && r.sb.buffered.length) {
       const b = r.sb.buffered;
       s.delay = b.end(b.length - 1) - video.currentTime;
@@ -278,31 +288,33 @@ if (player) {
     show();
   }
 
-  // The stream ended or failed by itself: try again a few times, while the
-  // page is in view and monitoring is on.
+  // The stream ended or failed by itself: try again a few times while the
+  // page is in view and monitoring is on, or wait while it turns on.
   function lost(r, why) {
     if (run !== r) {
       return;
     }
     disconnect();
-    if (
-      document.visibilityState === "visible" &&
-      monitoringOn() &&
-      retries < retryAfter.length
-    ) {
-      say("Reconnecting…");
-      s.reconnects++;
-      retryTimer = setTimeout(() => {
-        connect();
-        play();
-      }, retryAfter[retries++]);
+    const state = monitoring();
+    if (state === "on") {
+      if (
+        document.visibilityState === "visible" &&
+        retries < retryAfter.length
+      ) {
+        say("Reconnecting…");
+        s.reconnects++;
+        retryTimer = setTimeout(() => {
+          retryTimer = 0;
+          connect();
+          play();
+        }, retryAfter[retries++]);
+      } else {
+        stop(why || "Live video stopped. Tap the camera to try again.");
+      }
+    } else if (goingOff(state)) {
+      stop(offText);
     } else {
-      stop(
-        why ||
-          (monitoringOn()
-            ? "Live video stopped. Tap the camera to try again."
-            : offText),
-      );
+      say(waitText); // the update to "on" starts it again
     }
   }
 
@@ -360,17 +372,25 @@ if (player) {
   }
 
   function resume() {
-    if (!camera || run || retryTimer) {
+    if (
+      !camera ||
+      run ||
+      retryTimer ||
+      document.visibilityState !== "visible"
+    ) {
       return;
     }
-    if (!monitoringOn()) {
+    const state = monitoring();
+    if (goingOff(state)) {
       stop(offText);
-      return;
+    } else if (state !== "on") {
+      say(waitText);
+    } else {
+      retries = 0;
+      say("");
+      connect();
+      play();
     }
-    retries = 0;
-    say("");
-    connect();
-    play();
   }
 
   document.addEventListener("visibilitychange", () =>
@@ -383,18 +403,28 @@ if (player) {
     }
   });
 
-  // The Live screen's updates say when monitoring leaves "on" or a camera
-  // leaves the session.
+  // The Live screen's updates say when monitoring turns off, when it is on
+  // again after the hub restarted, and when a camera leaves the session.
   document.addEventListener("swapped", () => {
+    const state = monitoring();
     if (camera === null) {
-      mark();
-    } else if (!monitoringOn()) {
+      // nothing playing
+    } else if (goingOff(state)) {
       stop(offText);
+    } else if (state !== "on") {
+      // Turning on: the hub has closed its streams, and "on" starts it again.
+      if (run || retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = 0;
+        disconnect();
+        say(waitText);
+      }
     } else if (!document.querySelector(`button[data-camera="${camera}"]`)) {
       stop("That camera isn't being watched.");
     } else {
-      mark();
+      resume();
     }
+    mark();
   });
 
   video.addEventListener("waiting", () => {
