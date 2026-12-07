@@ -16,6 +16,11 @@ detectors:
 telemetry:
   version_check: false
 
+# Birdseye composes all cameras into one view for Frigate's own interface, which
+# the app doesn't use. It is on by default.
+birdseye:
+  enabled: false
+
 # The dog, and cats, which the model sometimes takes him for. The default
 # tracks people.
 objects:
