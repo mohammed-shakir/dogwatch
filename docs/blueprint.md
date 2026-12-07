@@ -181,6 +181,7 @@ Engine rules:
 - If he was last seen lying still and nothing has moved since, he still counts as resting.
 - "Cat" detections count as him, since generic models confuse the two.
 - One fused "where is he" estimate is kept across all cameras.
+- While a camera is offline, his state stands only if a working camera has him; otherwise it is "no data".
 - Every threshold is a setting in the database, editable in the app.
 
 Zones are the couch, the bowls, and the door, with his bed as an optional extra. Zone names are unique and never match a camera name, because both share one MQTT topic level. Frigate judges zone presence by the bottom centre of his detection box, so each zone is drawn where the bottom of his body will be.
