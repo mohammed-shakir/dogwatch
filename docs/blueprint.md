@@ -87,7 +87,7 @@ Besides the existing dynamic DNS updates, only encrypted push messages, certific
 - **Remote access:** the existing WireGuard VPN, with on-demand activation on iPhone and always-on VPN on Android.
 - **HTTPS:** a Let's Encrypt certificate on a free subdomain, validated by a DNS record and renewed by Caddy. The name is a second name at the dynamic DNS provider, with the Pi's private LAN address as its public address, so it leads to the Pi only at home or over the VPN.
 - **Router hardening:** latest firmware, UPnP and WPS off, and the router's remote administration and cloud features off.
-- **Software-only off:** when monitoring is off the cameras stay powered, so their microphones are live but unreachable. Lens covers handle video physically. Frigate listens only for barking, howling, and whining; its speech and yell labels stay off, so conversations never become events or recordings.
+- **Software-only off:** when monitoring is off the cameras stay powered, so their microphones are live but unreachable. Lens covers handle video physically. Frigate listens only for barking, howling, and whining; its speech and yell labels stay off, so conversations never become events or recordings. Frigate tracks only dogs and cats, so people never become events either.
 
 | Who                                                                  | What they see                           | Why                      |
 | -------------------------------------------------------------------- | --------------------------------------- | ------------------------ |
@@ -154,7 +154,7 @@ Nothing in the hub is specific to the Tapo C100. Any camera that passes the acce
 - Every container has CPU, memory, and disk-write caps, because unthrottled writes to an SD card can stall DNS. Writes into the encrypted container are capped on its decrypted device, because a cap on the card doesn't see them. Frigate starts at 3 of 4 cores and 1.8 GB.
 - Nothing binds to the ports Pi-hole uses, including 80 and 443 for its web interface, so Caddy serves the app on its own HTTPS port, 8443, published only on the Pi's LAN address. Only that port is open on the LAN and VPN.
 - Container logs have size limits, so they cannot fill the card. Frigate's container logs are off, because its web server logs every request; its own logs stay in memory.
-- Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras off.
+- Frigate runs lean: a low-resolution detection stream at about 5 frames per second, with its AI extras and Birdseye off.
 
 Left out on purpose: Home Assistant, Frigate's AI extras, WebRTC, a separate database server, and Frigate's own notifications.
 
