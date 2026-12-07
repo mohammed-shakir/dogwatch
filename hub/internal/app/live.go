@@ -51,7 +51,7 @@ func (f *liveFeed) update(change func(*web.LiveView)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	v := f.view
-	v.Sounds, v.Down = slices.Clone(v.Sounds), slices.Clone(v.Down)
+	v.Sounds, v.Down, v.Cameras = slices.Clone(v.Sounds), slices.Clone(v.Down), slices.Clone(v.Cameras)
 	change(&v)
 	if reflect.DeepEqual(v, f.view) {
 		return

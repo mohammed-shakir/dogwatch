@@ -85,6 +85,7 @@ func (s *server) revoke(w http.ResponseWriter, r *http.Request, a auth) {
 		return
 	}
 	s.changed()
+	s.closeStreams(id)
 	if id == a.session.ID {
 		setCookie(w, "", -1)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -143,6 +144,9 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, a auth) 
 		return
 	}
 	s.changed()
+	if s.streams != nil {
+		s.streams.CloseUser(a.user.ID, a.session.ID)
+	}
 	http.Redirect(w, r, "/settings?done=password", http.StatusSeeOther)
 }
 

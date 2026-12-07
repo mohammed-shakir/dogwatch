@@ -81,6 +81,9 @@ type monitoring struct {
 	notify func(push.Message)
 	feed   *liveFeed
 	reqs   chan toggle
+	// The live streams, which play only while monitoring is confirmed on;
+	// nil without go2rtc.
+	viewers *viewers
 
 	// Only run's goroutine touches these.
 	on        bool           // what was asked for last
@@ -106,9 +109,17 @@ func newMonitoring(st *store.Store, fr frigateSwitch, eng engineSwitch, notify f
 // that person to read.
 func (m *monitoring) Request(ctx context.Context, user int64, on bool) error {
 	t := toggle{user: user, on: on, done: make(chan error, 1)}
+	// Live streams close first, here, so off never waits for the switch to
+	// finish what it is doing to close them.
+	if !on {
+		m.viewers.beginOff()
+	}
 	select {
 	case m.reqs <- t:
 	case <-ctx.Done():
+		if !on {
+			m.viewers.endOff()
+		}
 		return ctx.Err()
 	}
 	select {
@@ -130,7 +141,12 @@ func (m *monitoring) run(ctx context.Context) {
 			m.stop(ctx)
 			return
 		case r := <-m.reqs:
-			r.done <- m.request(ctx, r.user, r.on)
+			err := m.request(ctx, r.user, r.on)
+			if !r.on {
+				// Handled: the state alone decides who may watch now.
+				m.viewers.endOff()
+			}
+			r.done <- err
 		case <-t.C:
 		}
 	}
@@ -219,6 +235,7 @@ func (m *monitoring) request(ctx context.Context, user int64, on bool) error {
 		m.eng.end(ctx, now)
 	}
 	m.switchTo(false, now, user, now.Add(switchWithin))
+	m.viewers.allow(nil)
 	return nil
 }
 
@@ -279,7 +296,17 @@ func (m *monitoring) check(ctx context.Context) {
 	case !m.confirmed:
 		state = monitoringTurningOff
 	}
-	m.feed.update(func(v *web.LiveView) { v.Monitoring, v.Problem = state, m.problem })
+	// Only the session's cameras can be watched, and only while it is on.
+	var watchable []store.Camera
+	var cams []web.LiveCamera
+	if state == monitoringOn {
+		watchable = active(m.cameras)
+		for _, c := range watchable {
+			cams = append(cams, web.LiveCamera{ID: c.ID, Name: c.Name})
+		}
+	}
+	m.viewers.allow(watchable)
+	m.feed.update(func(v *web.LiveView) { v.Monitoring, v.Problem, v.Cameras = state, m.problem, cams })
 }
 
 // Monitoring is on once Frigate has dropped the "off" profile and every

@@ -24,7 +24,14 @@ type LiveView struct {
 	Room       string    // where he is; empty when not visible
 	Since      time.Time // when the state began
 	Sounds     []LiveSound
-	Down       []string // the rooms of the cameras not working
+	Down       []string     // the rooms of the cameras not working
+	Cameras    []LiveCamera // what can be watched: the session's cameras while monitoring is on
+}
+
+// LiveCamera is a camera the Live screen can play.
+type LiveCamera struct {
+	ID   int64
+	Name string
 }
 
 // LiveSound is a sound being heard now.

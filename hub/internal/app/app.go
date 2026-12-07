@@ -21,6 +21,7 @@ type Config struct {
 	Push    Push
 	Broker  ingest.Broker   // an empty URL turns recording Frigate's messages off
 	Frigate *frigate.Client // nil: Frigate's config isn't read
+	Go2rtc  *frigate.Live   // nil: nothing plays live
 	Site    Site
 }
 
@@ -62,9 +63,15 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		watch.in = ingest.New(ingest.Options{Store: st, Broker: c.Broker, OnFrigateOnline: watch.changed, Inputs: act.inputs})
 		background.Go(func() { watch.in.Run(jobsCtx) })
 	}
-	// Monitoring switches only with both ways to Frigate.
+	// Monitoring switches only with both ways to Frigate, and the cameras play
+	// live only while it is on.
+	var streams *viewers
 	if watch.in != nil && c.Frigate != nil {
 		sw := newMonitoring(st, frigateLink{watch.in, c.Frigate}, act, notes.send, act.feed)
+		if c.Go2rtc != nil {
+			streams = newViewers(c.Go2rtc)
+			sw.viewers, cfg.Streams = streams, streams
+		}
 		background.Go(func() { sw.run(jobsCtx) })
 		cfg.Toggle = sw.Request
 	}
@@ -86,8 +93,9 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
-	// Live updates stream until the hub shuts down.
+	// Live updates and video stream until the hub shuts down.
 	srv.RegisterOnShutdown(act.feed.close)
+	srv.RegisterOnShutdown(streams.shutdown)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	slog.Info("hub started", "addr", ln.Addr().String())

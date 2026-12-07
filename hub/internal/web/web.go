@@ -38,6 +38,8 @@ type Config struct {
 	// person to read. Nil: monitoring can't be switched.
 	Toggle func(ctx context.Context, userID int64, on bool) error
 	Media  Media // nil: events show without snapshots or clips
+	// Streams plays the cameras live; nil: the Live screen has no video.
+	Streams Streams
 }
 
 type server struct {
@@ -57,6 +59,7 @@ type server struct {
 	live         Live
 	toggle       func(ctx context.Context, userID int64, on bool) error
 	media        Media
+	streams      Streams
 }
 
 func New(cfg Config) http.Handler {
@@ -74,6 +77,7 @@ func New(cfg Config) http.Handler {
 		live:         cfg.Live,
 		toggle:       cfg.Toggle,
 		media:        cfg.Media,
+		streams:      cfg.Streams,
 	}
 	if s.changed == nil {
 		s.changed = func() {}
@@ -111,6 +115,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /media/sound/{id}/snapshot.jpg", s.authed(s.snapshot))
 	mux.HandleFunc("GET /media/sound/{id}/clip.mp4", s.authed(s.clip))
 	mux.HandleFunc("GET /alerts/{id}", s.authed(s.openAlert))
+	mux.HandleFunc("GET /live/{id}", s.liveStream)
 	mux.HandleFunc("POST /deliveries/{id}/received", s.received)
 	mux.HandleFunc("GET /static/{name}", serveStatic)
 	mux.HandleFunc("GET /manifest.webmanifest", serveRootFile("manifest.webmanifest", "application/manifest+json"))

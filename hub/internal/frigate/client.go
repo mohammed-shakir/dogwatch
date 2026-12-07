@@ -16,7 +16,7 @@ import (
 )
 
 // Client calls Frigate's internal API, which needs no login and is reachable
-// only on the stack's own network.
+// only on the network the hub shares with Frigate and the broker.
 type Client struct {
 	base string
 	http *http.Client

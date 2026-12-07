@@ -62,18 +62,11 @@ func (s *server) current(w http.ResponseWriter, r *http.Request) (auth, bool) {
 	if err != nil {
 		return auth{}, false
 	}
-	token, err := base64.RawURLEncoding.DecodeString(c.Value)
-	if err != nil || len(token) != 32 {
+	a, ok := s.lookup(r.Context(), c.Value)
+	if !ok {
 		return auth{}, false
 	}
-	now := s.now()
-	se, u, err := s.st.SessionByToken(r.Context(), tokenHash(token), now)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			slog.Error("loading a session failed", "err", err)
-		}
-		return auth{}, false
-	}
+	now, se := s.now(), a.session
 	if now.Sub(se.LastSeenAt) >= touchEvery {
 		expires := now.Add(sessionTTL)
 		if err := s.st.TouchSession(r.Context(), se.ID, now, expires); err != nil {
@@ -82,6 +75,22 @@ func (s *server) current(w http.ResponseWriter, r *http.Request) (auth, bool) {
 			se.LastSeenAt, se.ExpiresAt = now, expires
 			setCookie(w, c.Value, sessionTTL)
 		}
+	}
+	return auth{se, a.user}, true
+}
+
+// lookup finds the live session a cookie's value names, without touching it.
+func (s *server) lookup(ctx context.Context, value string) (auth, bool) {
+	token, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(token) != 32 {
+		return auth{}, false
+	}
+	se, u, err := s.st.SessionByToken(ctx, tokenHash(token), s.now())
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			slog.Error("loading a session failed", "err", err)
+		}
+		return auth{}, false
 	}
 	return auth{se, u}, true
 }
@@ -264,6 +273,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request, a auth) {
 		return
 	}
 	s.changed()
+	s.closeStreams(a.session.ID)
 	setCookie(w, "", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"dogwatch/hub/internal/ingest"
 	"dogwatch/hub/internal/push"
 	"dogwatch/hub/internal/store"
+	"dogwatch/hub/internal/web"
 )
 
 // frigateFake reports what the switch reads, and can act on commands the way
@@ -28,6 +30,7 @@ type frigateFake struct {
 	sent    []string
 	react   func(profile string)
 	timers  []*time.Timer // what Frigate is still doing for the last command
+	hold    chan struct{} // while set, reading the state waits, as a slow check would
 }
 
 func (f *frigateFake) SetProfile(p string) error {
@@ -47,6 +50,11 @@ func (f *frigateFake) SetProfile(p string) error {
 
 func (f *frigateFake) State() ingest.State {
 	f.mu.Lock()
+	if h := f.hold; h != nil {
+		f.mu.Unlock()
+		<-h
+		f.mu.Lock()
+	}
 	defer f.mu.Unlock()
 	s := f.state
 	s.Cameras = map[string]map[string]string{}
@@ -180,6 +188,7 @@ type switchTest struct {
 	notes  []string
 	m      *monitoring
 	feed   *liveFeed
+	views  *viewers // nil: no live video
 	cancel func()
 }
 
@@ -204,6 +213,7 @@ func (s *switchTest) start() {
 		defer s.mu.Unlock()
 		s.notes = append(s.notes, since0()+" "+m.Body)
 	}, s.feed)
+	s.m.viewers = s.views
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.m.run(ctx); close(done) }()
@@ -783,5 +793,121 @@ func TestTurnOnChecksHearing(t *testing.T) {
 		s.fr.set(func(st *ingest.State) { st.Cameras["cam1"]["audio"] = "online" })
 		s.wait(time.Minute)
 		s.check("notices once", s.notices(), want)
+	})
+}
+
+// open asks for a live stream as the Live screen does, for session 1.
+func (s *switchTest) open(camera int64) error {
+	ls, err := s.views.Open(context.Background(), s.alice, 1, camera)
+	if err == nil {
+		s.t.Cleanup(ls.Close)
+	}
+	return err
+}
+
+// Live video plays only while monitoring is on, for the session's cameras,
+// and asking for off closes it at once, even while the switch is busy.
+func TestSwitchClosesLiveVideo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitchTest(t, "cam1", "cam2")
+		src := &fakeSource{}
+		s.views = newViewers(src)
+		s.fr.obeys("cam1", "cam2")
+		s.start()
+		defer s.stop()
+		refusedWith(t, "while off", s.open(1), http.StatusConflict)
+
+		if err := s.request(true); err != nil {
+			t.Fatal(err)
+		}
+		refusedWith(t, "while turning on", s.open(1), http.StatusConflict)
+		s.wait(3 * time.Second)
+		s.checkState("on")
+		if got := s.feed.Live().Cameras; !slices.Equal(got, []web.LiveCamera{{ID: 1, Name: "cam1"}, {ID: 2, Name: "cam2"}}) {
+			t.Errorf("cameras on the Live screen: %v", got)
+		}
+		if err := s.open(1); err != nil {
+			t.Fatal(err)
+		}
+
+		// The switch is stuck reading Frigate's state when off is asked for.
+		hold := make(chan struct{})
+		s.fr.mu.Lock()
+		s.fr.hold = hold
+		s.fr.mu.Unlock()
+		s.wait(time.Second)
+		done := make(chan error, 1)
+		go func() { done <- s.m.Request(context.Background(), s.alice, false) }()
+		synctest.Wait()
+		if got := src.playing(); len(got) != 0 {
+			t.Errorf("still playing while the switch is busy: %v", got)
+		}
+		refusedWith(t, "while off waits for the switch", s.open(1), http.StatusConflict)
+
+		s.fr.mu.Lock()
+		s.fr.hold = nil
+		s.fr.mu.Unlock()
+		close(hold)
+		synctest.Wait()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		refusedWith(t, "while turning off", s.open(1), http.StatusConflict)
+		s.wait(3 * time.Second)
+		s.checkState("off")
+		if got := s.feed.Live().Cameras; got != nil {
+			t.Errorf("cameras on the Live screen while off: %v", got)
+		}
+		refusedWith(t, "while off again", s.open(1), http.StatusConflict)
+
+		if err := s.request(true); err != nil {
+			t.Fatal(err)
+		}
+		s.wait(3 * time.Second)
+		if err := s.open(2); err != nil {
+			t.Errorf("on again: %v", err)
+		}
+	})
+}
+
+// A request for off that never reaches the switch closes the streams but
+// leaves monitoring, and watching, on.
+func TestSwitchOffGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitchTest(t, "cam1")
+		src := &fakeSource{}
+		s.views = newViewers(src)
+		s.fr.obeys("cam1")
+		s.start()
+		defer s.stop()
+		if err := s.request(true); err != nil {
+			t.Fatal(err)
+		}
+		s.wait(3 * time.Second)
+		if err := s.open(1); err != nil {
+			t.Fatal(err)
+		}
+		hold := make(chan struct{})
+		s.fr.mu.Lock()
+		s.fr.hold = hold
+		s.fr.mu.Unlock()
+		s.wait(time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := s.m.Request(ctx, s.alice, false); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("request: %v", err)
+		}
+		if got := src.playing(); len(got) != 0 {
+			t.Errorf("still playing: %v", got)
+		}
+		s.fr.mu.Lock()
+		s.fr.hold = nil
+		s.fr.mu.Unlock()
+		close(hold)
+		s.wait(time.Second)
+		s.checkState("on")
+		if err := s.open(1); err != nil {
+			t.Errorf("watching after the request was given up: %v", err)
+		}
 	})
 }
