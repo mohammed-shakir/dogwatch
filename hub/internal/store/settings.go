@@ -33,6 +33,11 @@ var settingDefs = []settingDef{
 	{"hidden_after_s", 30, 1, 600, "s"},  // seen on no camera this long: not visible
 	{"sound_gap_s", 10, 1, 300, "s"},     // no detection this long ends a sound episode
 
+	// Bark alerts: barking heard this long in one run alerts, and no other
+	// alert is pushed for the cooldown after it.
+	{"bark_alert_s", 3, 1, 60, "s"},
+	{"bark_cooldown_s", 300, 0, 3600, "s"},
+
 	// Both phones hear of a camera without a picture this long while
 	// monitoring is on.
 	{"outage_notice_after_s", 120, 10, 3600, "s"},

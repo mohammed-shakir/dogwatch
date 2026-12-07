@@ -12,25 +12,34 @@ import (
 	"testing"
 	"time"
 
+	"dogwatch/hub/internal/alert"
 	"dogwatch/hub/internal/engine"
 	"dogwatch/hub/internal/frigate"
 )
 
 var update = flag.Bool("update", false, "rewrite the replay fixtures in testdata from their scenarios")
 
-// replaySettings are the defaults of the engine's settings.
-var replaySettings = engine.Settings{RestAfter: 180 * time.Second, WakeAfter: 30 * time.Second,
-	HiddenAfter: 30 * time.Second, SoundGap: 10 * time.Second}
+// replaySettings are the defaults of the engine's settings, and
+// alertSettings of the alert rule's.
+var (
+	replaySettings = engine.Settings{RestAfter: 180 * time.Second, WakeAfter: 30 * time.Second,
+		HiddenAfter: 30 * time.Second, SoundGap: 10 * time.Second}
+	alertSettings = alert.Settings{After: 3 * time.Second, Cooldown: 300 * time.Second, Gap: 10 * time.Second}
+)
 
 // A scenario is a session's worth of Frigate's messages, written out to
 // testdata/<name>.jsonl, and the periods and episodes the engine must make of
-// them. Each change is a line: seconds after t0, then what changed.
+// them, and the alerts the rule decides. Each change is a line: seconds
+// after t0, then what changed. Each alert is a line: Frigate's time of the
+// detection that decided it, the camera, the run's first detection, and
+// when the hub had it.
 type scenario struct {
 	name    string
 	cameras []string // the session's cameras
 	stop    float64  // when the session stops
 	build   func() []fixtureMsg
 	want    []string
+	alerts  []string
 }
 
 var scenarios = []scenario{
@@ -157,6 +166,9 @@ var scenarios = []scenario{
 			"200.0 end 3",
 			"196.0 quiet 7 n=2 peak=-33.7 mean=-34.9",
 		},
+		// Six barks alert at the third; two 10 s apart and one after them
+		// don't.
+		alerts: []string{"22.0 alert cam1 from 20.0, decided 22.06"},
 	},
 	{
 		// Two cameras: while both see him in the doorway, he stays where he
@@ -240,6 +252,79 @@ var scenarios = []scenario{
 			"600.0 end 9",
 			"600.0 up 8",
 		},
+		// The bark both cameras hear alerts once: cam2's is in the cooldown.
+		alerts: []string{"142.0 alert cam1 from 140.0, decided 142.16", "142.4 alert cam2 from 140.4, decided 142.68, cooldown"},
+	},
+	{
+		// One camera's bark alerts: one bark and two don't alert; barking
+		// alerts at its third second, once; barking again 20 s later is a
+		// new episode in the cooldown; barking after the cooldown alerts
+		// again; so do three barks 8 s apart.
+		name: "bark_alerts", cameras: []string{"cam1"}, stop: 800,
+		build: func() []fixtureMsg {
+			b := newBuilder([]string{"cam1"}, "cam1")
+			b.stats(800)
+			b.quiet("cam1", 0, 800)
+			b.sound("cam1", "bark", 20, 1, 1, -30)
+			b.sound("cam1", "bark", 40, 2, 1, -30)
+			b.sound("cam1", "bark", 60, 10, 1, -25)
+			b.sound("cam1", "bark", 90, 10, 1, -25)
+			b.sound("cam1", "bark", 370, 10, 1, -25)
+			b.sound("cam1", "bark", 700, 3, 8, -30)
+			return b.messages()
+		},
+		want: []string{
+			"20.0 heard 1 bark cam1 n=1 peak=-27.5 mean=-27.5",
+			"0.0 start 2 not_visible",
+			"20.0 quiet 1 n=1 peak=-27.5 mean=-27.5",
+			"40.0 heard 3 bark cam1 n=1 peak=-27.4 mean=-27.4",
+			"41.0 quiet 3 n=2 peak=-27.4 mean=-27.6",
+			"60.0 heard 4 bark cam1 n=1 peak=-27.7 mean=-27.7",
+			"69.0 quiet 4 n=10 peak=-22.1 mean=-24.6",
+			"90.0 heard 5 bark cam1 n=1 peak=-22.1 mean=-22.1",
+			"99.0 quiet 5 n=10 peak=-22.1 mean=-25.0",
+			"370.0 heard 6 bark cam1 n=1 peak=-24.2 mean=-24.2",
+			"379.0 quiet 6 n=10 peak=-22.0 mean=-24.5",
+			"700.0 heard 7 bark cam1 n=1 peak=-30.6 mean=-30.6",
+			"716.0 quiet 7 n=3 peak=-28.0 mean=-43.3",
+			"800.0 end 2",
+		},
+		alerts: []string{
+			"62.0 alert cam1 from 60.0, decided 62.29",
+			"92.0 alert cam1 from 90.0, decided 92.16, cooldown",
+			"372.0 alert cam1 from 370.0, decided 372.17",
+			"716.0 alert cam1 from 700.0, decided 716.18",
+		},
+	},
+	{
+		// Two cameras hear him at once: one push. Later only cam2 hears
+		// him, after the cooldown: a push from cam2.
+		name: "two_camera_barks", cameras: []string{"cam1", "cam2"}, stop: 500,
+		build: func() []fixtureMsg {
+			b := newBuilder([]string{"cam1", "cam2"}, "cam1", "cam2")
+			b.stats(500)
+			b.quiet("cam1", 0, 500)
+			b.quiet("cam2", 0, 500)
+			b.sound("cam1", "bark", 30, 6, 1, -25)
+			b.sound("cam2", "bark", 30.3, 6, 1, -38)
+			b.sound("cam2", "bark", 340, 5, 1, -26)
+			return b.messages()
+		},
+		want: []string{
+			"0.0 start 1 not_visible",
+			"30.0 heard 2 bark cam1 n=1 peak=-22.5 mean=-22.5",
+			"30.3 heard 3 bark cam2 n=1 peak=-37.7 mean=-37.7",
+			"35.0 quiet 2 n=6 peak=-22.1 mean=-23.7",
+			"35.3 quiet 3 n=6 peak=-35.9 mean=-37.2",
+			"340.0 heard 4 bark cam2 n=1 peak=-26.9 mean=-26.9",
+			"344.0 quiet 4 n=5 peak=-23.1 mean=-26.0",
+			"500.0 end 1",
+		},
+		alerts: []string{
+			"32.0 alert cam1 from 30.0, decided 32.06",
+			"32.3 alert cam2 from 30.3, decided 32.55, cooldown",
+			"342.0 alert cam2 from 340.0, decided 342.08",
+		},
 	},
 }
 
@@ -319,10 +404,13 @@ func TestReplay(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
 			msgs := sc.fixture(t)
-			got := replay(msgs, sc.cameras, sc.stop)
+			got, alerts := replayAlerts(msgs, sc.cameras, sc.stop)
 			checkChanges(t, got, sc)
 			if lines := changeLines(got); !slices.Equal(lines, sc.want) {
 				t.Errorf("got\n\t%s\nwant\n\t%s", strings.Join(lines, "\n\t"), strings.Join(sc.want, "\n\t"))
+			}
+			if !slices.Equal(alerts, sc.alerts) {
+				t.Errorf("alerts\n\t%s\nwant\n\t%s", strings.Join(alerts, "\n\t"), strings.Join(sc.alerts, "\n\t"))
 			}
 		})
 	}
@@ -373,10 +461,20 @@ func (sc scenario) fixture(t *testing.T) []fixtureMsg {
 // replay runs a session through the decoder and the engine as the hub does:
 // messages are decoded as they arrive, and the engine advances every second.
 func replay(msgs []fixtureMsg, cameras []string, stop float64) []engine.Change {
+	out, _ := replayAlerts(msgs, cameras, stop)
+	return out
+}
+
+// replayAlerts also gives each bark to the alert rule as it arrives, as the
+// hub does.
+func replayAlerts(msgs []fixtureMsg, cameras []string, stop float64) ([]engine.Change, []string) {
 	sorter := frigate.NewSorter(cameras, nil)
 	var d Decoder
 	e := engine.New()
 	e.Start(t0, replaySettings, cameras)
+	var rule alert.Rule
+	rule.Start(t0, alertSettings, cameras)
+	var alerts []string
 	end := time.Duration(stop * float64(time.Second))
 	var clock time.Duration
 	var out []engine.Change
@@ -395,10 +493,21 @@ func replay(msgs []fixtureMsg, cameras []string, stop float64) []engine.Change {
 		p := m.payload()
 		for _, in := range d.Decode(t0.Add(at), sorter.Sort(m.Topic, p), m.Retained, p) {
 			e.Add(in)
+			if in.Kind != engine.SoundHeard || in.Sound != engine.Bark {
+				continue
+			}
+			if a, ok := rule.Heard(in.Camera, in.At); ok {
+				line := fmt.Sprintf("%.1f alert %s from %.1f, decided %.2f", a.At.Sub(t0).Seconds(), a.Camera,
+					a.RunStart.Sub(t0).Seconds(), at.Seconds())
+				if a.Cooldown {
+					line += ", cooldown"
+				}
+				alerts = append(alerts, line)
+			}
 		}
 	}
 	advance(end)
-	return append(out, e.Stop(t0.Add(end))...)
+	return append(out, e.Stop(t0.Add(end))...), alerts
 }
 
 // delay returns the messages with those on frigate/events and
