@@ -369,6 +369,21 @@ func TestSwitchOffLate(t *testing.T) {
 	})
 }
 
+// A camera Frigate still tries to reach isn't off, whatever the profile.
+func TestSwitchOffWaitsForEveryCamera(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitchTest(t, "cam1", "cam2")
+		s.fr.set(func(st *ingest.State) { running(st, "off", "offline", "cam2") })
+		s.start()
+		defer s.stop()
+		s.checkState("turning_off: Room cam2 didn't turn off.")
+		s.fr.set(func(st *ingest.State) { running(st, "off", "disabled", "cam2") })
+		s.wait(time.Second)
+		s.checkState("off")
+		s.check("commands", s.fr.commands(), nil)
+	})
+}
+
 // Turning off while turning on stops the switch; the engine never ran.
 func TestSwitchCancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
