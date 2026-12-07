@@ -223,6 +223,22 @@ func TestAlertLinksToItsEpisode(t *testing.T) {
 	}
 }
 
+// Pushes a stopped hub left queued fail as it starts again; the others keep
+// their status.
+func TestFailQueuedDeliveries(t *testing.T) {
+	f := newAlertFixture(t)
+	ctx := context.Background()
+	a := f.alert(t, "cam1", 10, 12, false)
+	f.st.DeliveryResult(ctx, a.Queued[0].ID, at(13), "sent", 201)
+	if err := f.st.FailQueuedDeliveries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"alice/1 sent", "alice/2 failed", "bob/3 failed"}
+	if got := f.statuses(t, a.ID); !slices.Equal(got, want) {
+		t.Errorf("deliveries %q, want %q", got, want)
+	}
+}
+
 func TestDeliveryResultsAndOpening(t *testing.T) {
 	f := newAlertFixture(t)
 	ctx := context.Background()

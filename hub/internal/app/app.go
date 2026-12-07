@@ -33,6 +33,9 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 			return err
 		}
 	}
+	if err := st.FailQueuedDeliveries(ctx); err != nil {
+		slog.Error("recording a push failed", "err", err)
+	}
 	var background sync.WaitGroup
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	background.Go(func() { (&jobs{st: st, now: time.Now}).run(jobsCtx) })

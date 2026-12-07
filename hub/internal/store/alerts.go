@@ -116,6 +116,13 @@ func (s *Store) DeliveryResult(ctx context.Context, id int64, at time.Time, stat
 	return err
 }
 
+// FailQueuedDeliveries marks the pushes a stopped hub left queued as
+// failed: nothing sends them after it starts again.
+func (s *Store) FailQueuedDeliveries(ctx context.Context) error {
+	_, err := s.w.ExecContext(ctx, "UPDATE alert_delivery SET status = 'failed' WHERE status = 'queued'")
+	return err
+}
+
 // DeliveryReceived records when a phone reported that a push arrived, the
 // first time it does. Only the delivery's own person can report it.
 func (s *Store) DeliveryReceived(ctx context.Context, at time.Time, userID, id int64) error {
