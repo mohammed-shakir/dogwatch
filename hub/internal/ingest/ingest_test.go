@@ -204,6 +204,9 @@ func TestIngest(t *testing.T) {
 	waitFor(t, "Frigate's changes", func() bool {
 		return query(t, hub, "SELECT count(*) FROM system_event WHERE kind = 'frigate' AND detail IN ('offline', 'online')") == 2
 	})
+	if s := in.State(); len(s.Cameras) != 0 {
+		t.Errorf("camera statuses outlived Frigate: %v", s.Cameras)
+	}
 	if online.Load() != 2 {
 		t.Errorf("Frigate came online %d times, want 2", online.Load())
 	}

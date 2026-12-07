@@ -353,13 +353,17 @@ func (in *Ingest) handle(r received, b *batch) {
 }
 
 // available follows Frigate's availability. A retained message only tells
-// the hub the current value, so it isn't recorded as a change.
+// the hub the current value, so it isn't recorded as a change. The cameras'
+// statuses end with Frigate: one that starts with a camera off never says so.
 func (in *Ingest) available(r received) {
 	v := string(r.payload)
 	in.mu.Lock()
 	changed := v != in.state.Frigate
 	if changed {
 		in.state.Frigate, in.state.FrigateSince = v, r.at
+		if v != "online" {
+			clear(in.state.Cameras)
+		}
 		if !r.retained {
 			in.pending = append(in.pending, event{r.at, "frigate", v})
 		}
