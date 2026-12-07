@@ -193,12 +193,29 @@ func (in *Ingest) connected(c mqtt.Client) {
 	}()
 }
 
+// lost also tells the engine that no camera can be heard until the
+// connection is back and each camera reports in again.
 func (in *Ingest) lost(_ mqtt.Client, err error) {
+	now := in.o.Now()
 	in.mu.Lock()
-	defer in.mu.Unlock()
-	in.state.Broker, in.state.BrokerSince = false, in.o.Now()
+	in.state.Broker, in.state.BrokerSince = false, now
 	in.state.BrokerError = errorText(err)
-	in.pending = append(in.pending, event{in.o.Now(), "mqtt_lost", errorText(err)})
+	in.pending = append(in.pending, event{now, "mqtt_lost", errorText(err)})
+	in.mu.Unlock()
+	in.send(engine.Input{Kind: engine.Coverage, At: now, Cause: engine.BrokerDown})
+}
+
+// send passes an input to the engine without waiting, counting it if the
+// engine has fallen behind.
+func (in *Ingest) send(x engine.Input) {
+	if in.o.Inputs == nil {
+		return
+	}
+	select {
+	case in.o.Inputs <- x:
+	default:
+		in.inputsLost.Add(1)
+	}
 }
 
 // notified keeps the reason a connection attempt failed, such as a wrong
@@ -277,11 +294,7 @@ func (in *Ingest) handle(r received, b *batch) {
 	t := in.sorter.Load().Sort(r.topic, r.payload)
 	if in.o.Inputs != nil {
 		for _, x := range in.dec.Decode(r.at, t, r.retained, r.payload) {
-			select {
-			case in.o.Inputs <- x:
-			default:
-				in.inputsLost.Add(1)
-			}
+			in.send(x)
 		}
 	}
 	switch t.Kind {

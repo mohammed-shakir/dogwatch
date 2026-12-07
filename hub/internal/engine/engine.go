@@ -1,6 +1,7 @@
 // Package engine turns what the cameras report into his activity: one state
 // at a time, fused into a single "where is he" across any number of cameras,
-// and sound episodes per camera. It is pure logic with no I/O and no clock.
+// sound episodes per camera, and each camera's outages. It is pure logic with
+// no I/O and no clock.
 // Time comes only from its inputs and from Advance, so a recorded day replays
 // the same way every time.
 package engine
@@ -30,6 +31,7 @@ const levelWindow = time.Second
 type State string
 
 const (
+	NoData     State = "no_data" // a camera is down and no working camera has him
 	NotVisible State = "not_visible"
 	Resting    State = "resting"
 	Active     State = "active"
@@ -43,6 +45,15 @@ const (
 	Howl  Sound = "howl"
 )
 
+// Cause is why a camera stopped working.
+type Cause string
+
+const (
+	CameraOffline Cause = "offline"      // the camera itself: Frigate reports it offline or disabled
+	FrigateDown   Cause = "frigate_down" // Frigate stopped, which stops every camera
+	BrokerDown    Cause = "mqtt_down"    // the hub lost the broker, so it hears no camera
+)
+
 type InputKind int
 
 const (
@@ -51,6 +62,7 @@ const (
 	Motion                          // the camera started seeing motion
 	SoundHeard                      // one detection, covering about a second of audio
 	Level                           // the camera's loudness over about a second
+	Coverage                        // a camera stopped or started working
 )
 
 // Input is one thing a camera reported.
@@ -62,6 +74,9 @@ type Input struct {
 	Moving bool    // Sighting, Gone: moving, rather than still
 	Sound  Sound   // SoundHeard
 	DBFS   float64 // Level
+	// Coverage: why the camera stopped working, or empty when it works
+	// again. An empty Camera means every camera.
+	Cause Cause
 }
 
 // Settings are the thresholds, all of them settings in the database.
@@ -79,6 +94,8 @@ const (
 	PeriodEnded
 	EpisodeStarted
 	EpisodeEnded
+	OutageStarted
+	OutageEnded
 )
 
 // Change is one output. Ref numbers each period and episode, so its end can
@@ -88,8 +105,9 @@ type Change struct {
 	Ref    int64
 	At     time.Time
 	State  State  // PeriodStarted
-	Camera string // PeriodStarted: where he is, empty when not visible; EpisodeStarted: the camera that heard it
+	Camera string // PeriodStarted: where he is, empty when not visible; EpisodeStarted: the camera that heard it; OutageStarted: the camera
 	Sound  Sound  // EpisodeStarted
+	Cause  Cause  // OutageStarted
 
 	// EpisodeStarted and EpisodeEnded: the detections so far, and the
 	// loudness reported during them; nil when none was.
@@ -105,6 +123,7 @@ type Live struct {
 	Camera string    // where he is; empty when not visible
 	Since  time.Time // when the state began
 	Sounds []LiveSound
+	Down   []string // the cameras not working, sorted
 }
 
 type LiveSound struct {
@@ -128,6 +147,10 @@ type Engine struct {
 	state    State
 	period   period
 	episodes map[episodeKey]*episode
+
+	// Coverage: gap is when a camera stopped working, zero while all work;
+	// fresh is when they all worked again, or the start.
+	gap, fresh time.Time
 }
 
 type period struct {
@@ -143,6 +166,8 @@ type camera struct {
 	lastStill time.Time // the last time he was seen still
 	motion    time.Time // the first start of motion after lastSeen, if any
 	level     reading   // the last loudness
+	down      Cause     // why it isn't working; empty while it works
+	outage    int64     // the open outage's ref
 }
 
 type object struct {
@@ -204,10 +229,11 @@ func (l levels) values() (peak, mean *float64) {
 // New returns an idle engine.
 func New() *Engine { return &Engine{} }
 
-// Start begins a session covering the cameras named. Inputs from any other
-// camera are ignored.
+// Start begins a session covering the cameras named, all taken to be working
+// until a Coverage input says otherwise. Inputs from any other camera are
+// ignored.
 func (e *Engine) Start(at time.Time, set Settings, cameras []string) {
-	*e = Engine{set: set, on: true, start: at, now: at, ref: e.ref,
+	*e = Engine{set: set, on: true, start: at, now: at, ref: e.ref, fresh: at,
 		cameras: map[string]*camera{}, episodes: map[episodeKey]*episode{}}
 	for _, name := range cameras {
 		if e.cameras[name] == nil {
@@ -223,7 +249,8 @@ func (e *Engine) On() bool { return e.on }
 
 // Add queues an input until Advance applies it. While idle, it is dropped.
 func (e *Engine) Add(in Input) {
-	if !e.on || e.cameras[in.Camera] == nil || in.At.Before(e.start) {
+	everyCamera := in.Kind == Coverage && in.Camera == ""
+	if !e.on || e.cameras[in.Camera] == nil && !everyCamera || in.At.Before(e.start) {
 		return
 	}
 	i := sort.Search(len(e.queue), func(i int) bool { return e.queue[i].At.After(in.At) })
@@ -240,8 +267,8 @@ func (e *Engine) Advance(now time.Time) []Change {
 	return e.take()
 }
 
-// Stop applies everything queued up to at, ends the open period at at and
-// each open sound episode at its last detection, and goes idle.
+// Stop applies everything queued up to at, ends the open period and outages
+// at at and each open sound episode at its last detection, and goes idle.
 func (e *Engine) Stop(at time.Time) []Change {
 	if !e.on {
 		return nil
@@ -252,6 +279,11 @@ func (e *Engine) Stop(at time.Time) []Change {
 	}
 	for _, k := range e.episodeKeys() {
 		e.endEpisode(k)
+	}
+	for _, name := range e.order {
+		if c := e.cameras[name]; c.outage != 0 {
+			e.emit(Change{Kind: OutageEnded, Ref: c.outage, At: maxTime(at, e.now)})
+		}
 	}
 	out := e.take()
 	*e = Engine{ref: e.ref}
@@ -266,6 +298,11 @@ func (e *Engine) Live() Live {
 	l := Live{On: true, State: e.period.state, Camera: e.period.camera, Since: e.period.since}
 	for _, k := range e.episodeKeys() {
 		l.Sounds = append(l.Sounds, LiveSound{Camera: k.camera, Sound: k.sound, Since: e.episodes[k].start})
+	}
+	for _, name := range e.order {
+		if e.cameras[name].down != "" {
+			l.Down = append(l.Down, name)
+		}
 	}
 	return l
 }
@@ -296,12 +333,25 @@ func (e *Engine) apply(in Input) {
 	c := e.cameras[in.Camera]
 	switch in.Kind {
 	case Sighting:
-		c.sight(in.Object, in.Moving, at)
+		// A camera that isn't working sees nothing, whatever arrives late.
+		if c.down == "" {
+			c.sight(in.Object, in.Moving, at)
+		}
 	case Gone:
-		c.gone(in.Object, in.Moving, at)
+		if c.down == "" {
+			c.gone(in.Object, in.Moving, at)
+		}
 	case Motion:
-		if !c.motion.After(c.lastSeen) {
+		if c.down == "" && !c.motion.After(c.lastSeen) {
 			c.motion = at
+		}
+	case Coverage:
+		if in.Camera != "" {
+			e.cover(in.Camera, in.Cause, at)
+			break
+		}
+		for _, name := range e.order {
+			e.cover(name, in.Cause, at)
 		}
 	case SoundHeard:
 		e.heard(in.Camera, in.Sound, at)
@@ -372,7 +422,9 @@ func (c *camera) movement() (moving bool, since time.Time) {
 }
 
 // decide updates where he is and his state. Transitions are dated to when
-// their cause began, not to when a timer confirmed it.
+// their cause began, not to when a timer confirmed it. While a camera isn't
+// working, his state stands only if a working camera has him; otherwise it
+// is no data, never not visible or resting.
 func (e *Engine) decide(t time.Time) {
 	if c := e.cameras[e.loc]; c == nil || len(c.objects) == 0 {
 		if seen := e.lastSeenCamera(); seen != "" && seen != e.loc {
@@ -386,7 +438,7 @@ func (e *Engine) decide(t time.Time) {
 		switch e.state {
 		case "":
 			e.enter(Active, e.loc, e.start)
-		case NotVisible:
+		case NotVisible, NoData:
 			e.enter(Active, e.loc, t)
 		case Active:
 			if !moving && t.Sub(since) >= e.set.RestAfter {
@@ -399,10 +451,14 @@ func (e *Engine) decide(t time.Time) {
 		}
 		return
 	}
+	if !e.gap.IsZero() {
+		e.unseenInGap(t, c)
+		return
+	}
 	switch e.state {
-	case "":
-		if t.Sub(e.start) >= e.set.HiddenAfter {
-			e.enter(NotVisible, "", e.start)
+	case "", NoData:
+		if t.Sub(e.fresh) >= e.set.HiddenAfter {
+			e.enter(NotVisible, "", e.fresh)
 		}
 	case Active:
 		if t.Sub(c.lastSeen) >= e.set.HiddenAfter {
@@ -420,6 +476,45 @@ func (e *Engine) decide(t time.Time) {
 		}
 		if t.Sub(from) >= e.set.HiddenAfter {
 			e.enter(NotVisible, "", from)
+		}
+	}
+}
+
+// unseenInGap decides while a camera isn't working and no working camera
+// has him. Where the state would turn to not visible, it turns to no data,
+// never earlier than the gap began; and resting isn't held, since a camera
+// that isn't working can't tell whether he moved.
+func (e *Engine) unseenInGap(t time.Time, c *camera) {
+	switch e.state {
+	case "", NotVisible:
+		e.enter(NoData, "", maxTime(e.start, e.gap))
+	case Active, Resting:
+		if t.Sub(c.lastSeen) >= e.set.HiddenAfter {
+			e.enter(NoData, "", maxTime(c.lastSeen, e.gap))
+		}
+	}
+}
+
+// cover records whether a camera works. A camera that stops loses what it
+// tracked; one that starts again finds him afresh.
+func (e *Engine) cover(name string, cause Cause, at time.Time) {
+	c := e.cameras[name]
+	switch {
+	case cause != "" && c.down == "":
+		c.down = cause
+		clear(c.objects)
+		e.ref++
+		c.outage = e.ref
+		e.emit(Change{Kind: OutageStarted, Ref: e.ref, At: at, Camera: name, Cause: cause})
+		if e.gap.IsZero() {
+			e.gap = at
+		}
+	case cause == "" && c.down != "":
+		c.down = ""
+		e.emit(Change{Kind: OutageEnded, Ref: c.outage, At: at})
+		c.outage = 0
+		if !slices.ContainsFunc(e.order, func(n string) bool { return e.cameras[n].down != "" }) {
+			e.gap, e.fresh = time.Time{}, at
 		}
 	}
 }

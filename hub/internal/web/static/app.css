@@ -187,8 +187,13 @@ button.secondary {
   font-size: 1.6rem;
 }
 
-.live .sound strong {
+.live .sound strong,
+.live .down strong {
   font-size: 1.2rem;
+}
+
+.live .down strong {
+  color: var(--error);
 }
 
 .live span {

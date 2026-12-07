@@ -13,6 +13,12 @@
     <span>{{with .Room}}{{.}} · {{end}}since {{clock .Since}}</span>
   </p>
   {{- end}}
+  {{- with .Down}}
+  <p class="down">
+    <strong>Not working</strong>
+    <span>{{range $i, $room := .}}{{if $i}}, {{end}}{{$room}}{{end}}</span>
+  </p>
+  {{- end}}
   {{- range .Sounds}}
   <p class="sound">
     <strong>{{soundName .Sound}}</strong>

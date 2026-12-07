@@ -66,6 +66,10 @@ func lines(cs []Change) []string {
 			s += fmt.Sprintf("heard %d %s %s n=%d%s", c.Ref, c.Sound, c.Camera, c.Detections, dbfs(c))
 		case EpisodeEnded:
 			s += fmt.Sprintf("quiet %d n=%d%s", c.Ref, c.Detections, dbfs(c))
+		case OutageStarted:
+			s += fmt.Sprintf("down %d %s %s", c.Ref, c.Camera, c.Cause)
+		case OutageEnded:
+			s += fmt.Sprintf("up %d", c.Ref)
 		}
 		out = append(out, strings.TrimSpace(s))
 	}
@@ -86,6 +90,12 @@ func sight(s float64, cam, obj string, moving bool) Input {
 func gone(s float64, cam, obj string, moving bool) Input {
 	return Input{Kind: Gone, At: at(s), Camera: cam, Object: obj, Moving: moving}
 }
+
+func down(s float64, cam string, cause Cause) Input {
+	return Input{Kind: Coverage, At: at(s), Camera: cam, Cause: cause}
+}
+
+func up(s float64, cam string) Input { return Input{Kind: Coverage, At: at(s), Camera: cam} }
 
 func motion(s float64, cam string) Input { return Input{Kind: Motion, At: at(s), Camera: cam} }
 
@@ -369,4 +379,90 @@ func equalLive(a, b Live) bool {
 		slices.EqualFunc(a.Sounds, b.Sounds, func(x, y LiveSound) bool {
 			return x.Camera == y.Camera && x.Sound == y.Sound && x.Since.Equal(y.Since)
 		})
+}
+
+// While the camera that has him is down, no camera can say where he is.
+func TestCameraDownWithHim(t *testing.T) {
+	r := start(t, "cam1", "cam2")
+	r.add(updates("cam1", "a", 1, 100, 5, true)...)
+	// A late update from before the outage still counts; one after it doesn't.
+	r.add(down(100, "cam1", CameraOffline), sight(98, "cam1", "a", true), sight(105, "cam1", "a", true))
+	r.add(up(200, "cam1"))
+	r.add(updates("cam1", "b", 250, 300, 5, true)...)
+	check(t, r.stop(300),
+		"0.0 start 1 active cam1",
+		"100.0 down 2 cam1 offline",
+		"100.0 end 1",
+		"100.0 start 3 no_data",
+		"200.0 up 2",
+		"200.0 end 3",
+		"200.0 start 4 not_visible",
+		"250.0 end 4",
+		"250.0 start 5 active cam1",
+		"300.0 end 5")
+}
+
+// While another camera is down, a working camera that has him keeps his
+// state. Once none has him, it's no data, also when he was last seen still.
+func TestCameraDownElsewhere(t *testing.T) {
+	r := start(t, "cam1", "cam2")
+	r.add(updates("cam1", "a", 1, 400, 60, false)...)
+	r.add(down(300, "cam2", CameraOffline))
+	r.add(gone(400, "cam1", "a", false))
+	r.add(up(600, "cam2"))
+	check(t, r.stop(700),
+		"0.0 start 1 active cam1",
+		"1.0 end 1",
+		"1.0 start 2 resting cam1",
+		"300.0 down 3 cam2 offline",
+		"400.0 end 2",
+		"400.0 start 4 no_data",
+		"600.0 up 3",
+		"600.0 end 4",
+		"600.0 start 5 not_visible",
+		"700.0 end 5")
+}
+
+// Not visible turns to no data as soon as a camera stops, since he may be
+// where it can't see. Frigate stopping stops every camera; each comes back
+// when it reports in. A camera that is down when the session starts is an
+// outage from the start.
+func TestFrigateDown(t *testing.T) {
+	r := start(t, "cam1", "cam2", "cam3")
+	r.add(down(0, "cam3", CameraOffline))
+	r.add(updates("cam1", "a", 10, 50, 5, true)...)
+	r.add(gone(50, "cam1", "a", true))
+	r.add(down(120, "", FrigateDown))
+	r.add(up(200, "cam1"), up(210, "cam2"), up(215, "cam3"))
+	r.add(updates("cam2", "b", 230, 260, 5, true)...)
+	check(t, r.stop(260),
+		"0.0 down 1 cam3 offline",
+		"0.0 start 2 no_data",
+		"10.0 end 2",
+		"10.0 start 3 active cam1",
+		"50.0 end 3",
+		"50.0 start 4 no_data",
+		"120.0 down 5 cam1 frigate_down",
+		"120.0 down 6 cam2 frigate_down",
+		"200.0 up 5",
+		"210.0 up 6",
+		"215.0 up 1",
+		"230.0 end 4",
+		"230.0 start 7 active cam2",
+		"260.0 end 7")
+}
+
+// Stopping ends open outages; Live lists the cameras down.
+func TestStopEndsOutages(t *testing.T) {
+	r := start(t, "cam1", "cam2")
+	r.add(down(10, "cam2", BrokerDown))
+	r.until(20)
+	if l := r.e.Live(); l.State != NoData || !slices.Equal(l.Down, []string{"cam2"}) {
+		t.Errorf("live: %+v", l)
+	}
+	check(t, r.stop(50),
+		"10.0 down 1 cam2 mqtt_down",
+		"10.0 start 2 no_data",
+		"50.0 end 2",
+		"50.0 up 1")
 }

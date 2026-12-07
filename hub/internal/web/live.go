@@ -19,10 +19,11 @@ const writeWait = 10 * time.Second
 // LiveView is what the Live screen shows.
 type LiveView struct {
 	On     bool      // a monitoring session is running
-	State  string    // not_visible, resting, or active; empty until the first is decided
+	State  string    // not_visible, resting, active, or no_data; empty until the first is decided
 	Room   string    // where he is; empty when not visible
 	Since  time.Time // when the state began
 	Sounds []LiveSound
+	Down   []string // the rooms of the cameras not working
 }
 
 // LiveSound is a sound being heard now.
@@ -103,6 +104,6 @@ func (s *server) updates(w http.ResponseWriter, r *http.Request, _ auth) {
 	}
 }
 
-var stateNames = map[string]string{"not_visible": "Not visible", "resting": "Resting", "active": "Active"}
+var stateNames = map[string]string{"not_visible": "Not visible", "resting": "Resting", "active": "Active", "no_data": "No data"}
 
 var soundNames = map[string]string{"bark": "Barking", "whine": "Whining", "howl": "Howling"}

@@ -12,7 +12,7 @@ import (
 func decoded(ins []engine.Input) string {
 	s := ""
 	for _, in := range ins {
-		s += fmt.Sprintf("[%d %s %s %s %v %s %g]", in.Kind, in.At.Sub(t0), in.Camera, in.Object, in.Moving, in.Sound, in.DBFS)
+		s += fmt.Sprintf("[%d %s %s %s %v %s %g%s]", in.Kind, in.At.Sub(t0), in.Camera, in.Object, in.Moving, in.Sound, in.DBFS, in.Cause)
 	}
 	return s
 }
@@ -50,6 +50,17 @@ func TestDecode(t *testing.T) {
 		{"frigate/cam2/motion", `ON`, false, "[3 1m0s cam2  false  0]"},
 		{"frigate/cam2/motion", `ON`, true, ""},
 		{"frigate/cam2/motion", `OFF`, false, ""},
+		// Coverage: a camera's detection status, and Frigate's own.
+		{"frigate/cam1/status/detect", `online`, false, "[6 1m0s cam1  false  0]"},
+		{"frigate/cam1/status/detect", `disabled`, false, "[6 1m0s cam1  false  0offline]"},
+		{"frigate/cam2/status/detect", `offline`, false, "[6 1m0s cam2  false  0offline]"},
+		{"frigate/cam2/status/record", `offline`, false, ""},
+		{"frigate/cam2/status/audio", `online`, false, ""},
+		{"frigate/available", `stopped`, false, "[6 1m0s   false  0frigate_down]"},
+		{"frigate/available", `offline`, true, "[6 1m0s   false  0frigate_down]"},
+		{"frigate/available", `online`, true, ""},
+		// Frigate republishes this from its config file, whatever the profile.
+		{"frigate/cam1/enabled/state", `ON`, true, ""},
 		// Sounds: each detection once, however often it is repeated.
 		{"frigate/audio_detections", `{"cam1":{"bark":{"id":"x","score":0.9,"last_detection":946900810.5},"speech":{"id":"y","score":0.9,"last_detection":946900810.5}},"cam2":{}}`, false,
 			"[4 10.5s cam1  false bark 0]"},
@@ -81,5 +92,16 @@ func TestIngestSendsInputs(t *testing.T) {
 	}
 	if s := in.State(); s.InputsDropped != 1 || len(b.msgs) != 2 {
 		t.Errorf("%d inputs dropped, %d recorded; want 1 and 2", s.InputsDropped, len(b.msgs))
+	}
+}
+
+// Losing the broker means no camera can be heard.
+func TestLostBrokerStopsCoverage(t *testing.T) {
+	st, _ := openStore(t)
+	inputs := make(chan engine.Input, 1)
+	in := New(Options{Store: st, Now: (&clock{t: t0}).now, Inputs: inputs})
+	in.lost(nil, nil)
+	if x := <-inputs; x.Kind != engine.Coverage || x.Cause != engine.BrokerDown || x.Camera != "" {
+		t.Errorf("sent %+v, want coverage lost on every camera", x)
 	}
 }

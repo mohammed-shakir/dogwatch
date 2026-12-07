@@ -39,6 +39,8 @@ func TestLivePage(t *testing.T) {
 		{LiveView{On: true, State: "resting", Room: "Living room", Since: since,
 			Sounds: []LiveSound{{Sound: "whine", Room: "Hallway", Since: since}}},
 			[]string{"Resting", "Living room · since", "Whining", "Hallway · since"}},
+		{LiveView{On: true, State: "no_data", Since: since, Down: []string{"Hallway", "Kitchen"}},
+			[]string{"No data", "Not working", "Hallway, Kitchen"}},
 	} {
 		h := newHarnessWith(t, Config{Password: cheap, Live: newFakeLive(c.view)})
 		h.addUser("alice", "correct horse battery")

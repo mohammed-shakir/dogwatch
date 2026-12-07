@@ -135,6 +135,29 @@ func (b *builder) offline(cam string, s float64) {
 	}
 }
 
+// status reports a camera's detection and recording as online, offline, or
+// disabled.
+func (b *builder) status(cam string, s float64, v string) {
+	for _, role := range []string{"detect", "record"} {
+		b.publish(s, "frigate/"+cam+"/status/"+role, false, v)
+	}
+}
+
+// frigateStops shuts Frigate down. It says so, and nothing more comes from
+// its cameras, not even the end of what they were tracking.
+func (b *builder) frigateStops(s float64) { b.publish(s, "frigate/available", true, "stopped") }
+
+// frigateStarts starts Frigate again. It republishes its retained state,
+// including each camera's enabled/state ON from its config file, which the
+// hub ignores. Its cameras report in separately.
+func (b *builder) frigateStarts(s float64) {
+	for _, c := range b.cameras {
+		b.publish(s, "frigate/"+c+"/enabled/state", true, "ON")
+	}
+	b.publish(s, "frigate/profile/state", true, "none")
+	b.publish(s, "frigate/available", true, "online")
+}
+
 // object is one object Frigate tracks.
 type object struct {
 	b                     *builder

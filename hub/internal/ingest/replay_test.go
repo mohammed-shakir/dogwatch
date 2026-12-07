@@ -202,7 +202,7 @@ var scenarios = []scenario{
 		// Three cameras: he tours them, with a gap seen on none; a bark
 		// heard on two cameras is an episode on each; a camera outside the
 		// session (cam9) counts for nothing, seen or heard; cam3 goes
-		// offline and the others carry on.
+		// offline while he rests on cam1, which has him, so his state stands.
 		name: "three_cameras", cameras: []string{"cam1", "cam2", "cam3"}, stop: 600,
 		build: func() []fixtureMsg {
 			b := newBuilder([]string{"cam1", "cam2", "cam3", "cam9"}, "cam1", "cam2", "cam9")
@@ -234,11 +234,85 @@ var scenarios = []scenario{
 			"200.0 start 6 active cam3",
 			"265.0 end 6",
 			"265.0 start 7 active cam1",
+			"330.0 down 8 cam3 offline",
 			"310.0 end 7",
-			"310.0 start 8 resting cam1",
-			"600.0 end 8",
+			"310.0 start 9 resting cam1",
+			"600.0 end 9",
+			"600.0 up 8",
 		},
 	},
+}
+
+func init() {
+	scenarios = append(scenarios,
+		scenario{
+			// One camera goes offline while he rests in front of it: no
+			// data, never resting, from when Frigate reports it offline.
+			// Back online, Frigate finds him again as a new object, which
+			// starts out moving; the rest is dated from when he is still
+			// again.
+			name: "one_camera_offline", cameras: []string{"cam1"}, stop: 720,
+			build: func() []fixtureMsg {
+				b := newBuilder([]string{"cam1"})
+				b.stats(720)
+				b.appear(5, "cam1", "dog").walk(5, 60).still(60, 400)
+				b.status("cam1", 420, "offline")
+				b.status("cam1", 500, "online")
+				b.appear(505, "cam1", "dog").still(505, 720)
+				return b.messages()
+			},
+			want: []string{
+				"0.0 start 1 active cam1",
+				"70.0 end 1",
+				"70.0 start 2 resting cam1",
+				"420.0 down 3 cam1 offline",
+				"420.0 end 2",
+				"420.0 start 4 no_data",
+				"500.0 up 3",
+				"505.0 end 4",
+				"505.0 start 5 active cam1",
+				"515.0 end 5",
+				"515.0 start 6 resting cam1",
+				"720.0 end 6",
+			},
+		},
+		scenario{
+			// Two cameras: Frigate stops while he rests on cam2, which stops
+			// every camera: no data. It starts again, republishing a stale
+			// enabled/state ON that changes nothing; each camera works again
+			// once it reports in, and he is found again on cam2.
+			name: "frigate_restart", cameras: []string{"cam1", "cam2"}, stop: 700,
+			build: func() []fixtureMsg {
+				b := newBuilder([]string{"cam1", "cam2"})
+				b.appear(10, "cam1", "dog").walk(10, 62).end(62)
+				b.appear(64, "cam2", "dog").walk(64, 100).still(100, 400)
+				b.frigateStops(400)
+				b.frigateStarts(430)
+				b.status("cam1", 440, "online")
+				b.status("cam2", 452, "online")
+				b.appear(455, "cam2", "dog").still(455, 700)
+				return b.messages()
+			},
+			want: []string{
+				"0.0 start 1 active cam1",
+				"64.0 end 1",
+				"64.0 start 2 active cam2",
+				"110.0 end 2",
+				"110.0 start 3 resting cam2",
+				"400.0 down 4 cam1 frigate_down",
+				"400.0 down 5 cam2 frigate_down",
+				"400.0 end 3",
+				"400.0 start 6 no_data",
+				"440.0 up 4",
+				"452.0 up 5",
+				"455.0 end 6",
+				"455.0 start 7 active cam2",
+				"465.0 end 7",
+				"465.0 start 8 resting cam2",
+				"700.0 end 8",
+			},
+		},
+	)
 }
 
 func TestReplay(t *testing.T) {
@@ -359,6 +433,10 @@ func changeLines(cs []engine.Change) []string {
 			s += fmt.Sprintf("heard %d %s %s n=%d%s", c.Ref, c.Sound, c.Camera, c.Detections, loudness(c))
 		case engine.EpisodeEnded:
 			s += fmt.Sprintf("quiet %d n=%d%s", c.Ref, c.Detections, loudness(c))
+		case engine.OutageStarted:
+			s += fmt.Sprintf("down %d %s %s", c.Ref, c.Camera, c.Cause)
+		case engine.OutageEnded:
+			s += fmt.Sprintf("up %d", c.Ref)
 		}
 		out = append(out, s)
 	}
@@ -376,7 +454,8 @@ func loudness(c engine.Change) string {
 // another without gaps or overlaps from start to stop, each with a state and
 // a camera of the session where he is visible; each episode ends once, after
 // it starts, on a camera of the session, with at least one detection, and
-// starts more than the sound gap after the last one of its kind ended.
+// starts more than the sound gap after the last one of its kind ended; each
+// outage has a cause and ends once.
 func checkChanges(t *testing.T, cs []engine.Change, sc scenario) {
 	t.Helper()
 	end := t0.Add(time.Duration(sc.stop * float64(time.Second)))
@@ -386,7 +465,7 @@ func checkChanges(t *testing.T, cs []engine.Change, sc scenario) {
 		start engine.Change
 		ended bool
 	}
-	episodes := map[int64]*episode{}
+	episodes, outages := map[int64]*episode{}, map[int64]*episode{}
 	lastQuiet := map[string]time.Time{}
 	for _, c := range cs {
 		switch c.Kind {
@@ -396,7 +475,8 @@ func checkChanges(t *testing.T, cs []engine.Change, sc scenario) {
 				t.Errorf("period %d starts while %d is open", c.Ref, open.Ref)
 			case !c.At.Equal(periodEnd):
 				t.Errorf("period %d starts at %s, not where the last ended (%s)", c.Ref, c.At.Sub(t0), periodEnd.Sub(t0))
-			case (c.State == engine.NotVisible) != (c.Camera == ""), c.Camera != "" && !slices.Contains(sc.cameras, c.Camera):
+			case (c.State == engine.NotVisible || c.State == engine.NoData) != (c.Camera == ""),
+				c.Camera != "" && !slices.Contains(sc.cameras, c.Camera):
 				t.Errorf("period %d: %s on %q", c.Ref, c.State, c.Camera)
 			}
 			open = c
@@ -420,6 +500,18 @@ func checkChanges(t *testing.T, cs []engine.Change, sc scenario) {
 			}
 			ep.ended = true
 			lastQuiet[ep.start.Camera+" "+string(ep.start.Sound)] = c.At
+		case engine.OutageStarted:
+			if outages[c.Ref] != nil || !slices.Contains(sc.cameras, c.Camera) || c.Cause == "" {
+				t.Errorf("outage %d starts: %+v", c.Ref, c)
+			}
+			outages[c.Ref] = &episode{start: c}
+		case engine.OutageEnded:
+			o := outages[c.Ref]
+			if o == nil || o.ended || c.At.Before(o.start.At) {
+				t.Errorf("outage %d ends: %+v", c.Ref, c)
+				continue
+			}
+			o.ended = true
 		}
 	}
 	if open.Ref != 0 || !periodEnd.Equal(end) {
@@ -428,6 +520,11 @@ func checkChanges(t *testing.T, cs []engine.Change, sc scenario) {
 	for ref, ep := range episodes {
 		if !ep.ended {
 			t.Errorf("episode %d never ends", ref)
+		}
+	}
+	for ref, o := range outages {
+		if !o.ended {
+			t.Errorf("outage %d never ends", ref)
 		}
 	}
 }

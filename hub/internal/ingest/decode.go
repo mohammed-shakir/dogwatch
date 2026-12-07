@@ -59,6 +59,24 @@ func (d *Decoder) Decode(at time.Time, t frigate.Topic, retained bool, payload [
 			return nil
 		}
 		return []engine.Input{{Kind: engine.Motion, At: at, Camera: t.Camera}}
+	case frigate.Status:
+		// A camera works while its detection runs. Frigate repeats the status
+		// every few seconds while the camera is enabled.
+		if t.Role != "detect" {
+			return nil
+		}
+		switch string(payload) {
+		case "online":
+			return []engine.Input{{Kind: engine.Coverage, At: at, Camera: t.Camera}}
+		case "offline", "disabled":
+			return []engine.Input{{Kind: engine.Coverage, At: at, Camera: t.Camera, Cause: engine.CameraOffline}}
+		}
+	case frigate.Available:
+		// Frigate going away stops every camera; each comes back as it
+		// reports in again.
+		if v := string(payload); v == "offline" || v == "stopped" {
+			return []engine.Input{{Kind: engine.Coverage, At: at, Cause: engine.FrigateDown}}
+		}
 	}
 	return nil
 }

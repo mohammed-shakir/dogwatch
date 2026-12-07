@@ -104,6 +104,35 @@ func TestActivityRecords(t *testing.T) {
 	}
 }
 
+// A camera going down is stored as an outage and shown on the Live view.
+func TestActivityRecordsOutages(t *testing.T) {
+	ctx := context.Background()
+	st, dir := newActivityStore(t, "cam1", "cam2")
+	a := newActivity(st)
+	if err := a.start(ctx, t0, 0, []string{"cam1", "cam2"}); err != nil {
+		t.Fatal(err)
+	}
+	a.eng.Add(engine.Input{Kind: engine.Coverage, At: sec(5), Camera: "cam2", Cause: engine.CameraOffline})
+	a.record(ctx, a.eng.Advance(sec(10)))
+	if v := a.feed.Live(); !slices.Equal(v.Down, []string{"Room cam2"}) || v.State != "no_data" {
+		t.Errorf("Live view with cam2 down: %+v", v)
+	}
+	a.eng.Add(engine.Input{Kind: engine.Coverage, At: sec(20), Camera: "cam2"})
+	a.eng.Add(engine.Input{Kind: engine.Coverage, At: sec(30), Cause: engine.FrigateDown})
+	a.record(ctx, a.eng.Advance(sec(40)))
+	if v := a.feed.Live(); !slices.Equal(v.Down, []string{"Room cam1", "Room cam2"}) {
+		t.Errorf("Live view with Frigate down: %+v", v)
+	}
+	want := []string{"cam2 offline 5-20", "cam1 frigate_down 30-open", "cam2 frigate_down 30-open"}
+	got := queryDir(t, dir, fmt.Sprintf(`
+		SELECT format('%%s %%s %%g-%%s', c.key, o.cause, (o.started_at - %[1]d) / 1000.0,
+			iif(o.ended_at IS NULL, 'open', format('%%g', (o.ended_at - %[1]d) / 1000.0)))
+		FROM camera_outage o JOIN camera c ON c.id = o.camera_id ORDER BY o.id`, t0.UnixMilli()))
+	if !slices.Equal(got, want) {
+		t.Errorf("outages:\n  %q\nwant\n  %q", got, want)
+	}
+}
+
 func TestEngineSettings(t *testing.T) {
 	got := engineSettings(store.Settings{"rest_after_s": 1, "wake_after_s": 2, "hidden_after_s": 3, "sound_gap_s": 4})
 	if want := (engine.Settings{RestAfter: time.Second, WakeAfter: 2 * time.Second, HiddenAfter: 3 * time.Second, SoundGap: 4 * time.Second}); got != want {

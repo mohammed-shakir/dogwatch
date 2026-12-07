@@ -29,16 +29,18 @@ func TestWriteActivity(t *testing.T) {
 		{Kind: EpisodeOpened, Ref: 3, At: s(40), SessionID: 7, Camera: "cam1", Sound: "bark", Detections: 1, PeakDBFS: &peak, MeanDBFS: &peak},
 		{Kind: EpisodeOpened, Ref: 4, At: s(41), SessionID: 7, Camera: "cam2", Sound: "whine", Detections: 1},
 		{Kind: EpisodeClosed, Ref: 4, At: s(41), Detections: 1},
+		{Kind: OutageOpened, Ref: 5, At: s(45), SessionID: 7, Camera: "cam1", Cause: "frigate_down"},
 	}, rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[2] == 0 || rows[3] == 0 {
-		t.Fatalf("open rows %v, want refs 2 and 3", rows)
+	if len(rows) != 3 || rows[2] == 0 || rows[3] == 0 || rows[5] == 0 {
+		t.Fatalf("open rows %v, want refs 2, 3, and 5", rows)
 	}
 	// The rest closes in a later batch.
 	if err := st.WriteActivity(ctx, []ActivityChange{
 		{Kind: EpisodeClosed, Ref: 3, At: s(52), Detections: 12, PeakDBFS: &peak, MeanDBFS: &mean},
 		{Kind: PeriodClosed, Ref: 2, At: s(60)},
+		{Kind: OutageClosed, Ref: 5, At: s(58)},
 	}, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,12 @@ func TestWriteActivity(t *testing.T) {
 	}, "; ")
 	if got != want {
 		t.Errorf("episodes:\n  %s\nwant\n  %s", got, want)
+	}
+	got = strings.Join(st.rowsAsText(t, `
+		SELECT c.key || ' ' || session_id || ' ' || cause || ' ' || started_at || ' ' || ended_at
+		FROM camera_outage o JOIN camera c ON c.id = o.camera_id`), "; ")
+	if want := "cam1 7 frigate_down " + ms(s(45)) + " " + ms(s(58)); got != want {
+		t.Errorf("outages:\n  %s\nwant\n  %s", got, want)
 	}
 
 	// A failing batch writes nothing and leaves rows as they were.
@@ -98,6 +106,7 @@ func TestCloseOpenActivity(t *testing.T) {
 		{Kind: EpisodeOpened, Ref: 2, At: s(100), Camera: "cam1", Sound: "howl", Detections: 1},
 		{Kind: PeriodClosed, Ref: 1, At: s(200)},
 		{Kind: PeriodOpened, Ref: 3, At: s(200), State: "active", Camera: "cam1"},
+		{Kind: OutageOpened, Ref: 4, At: s(120), Camera: "cam1", Cause: "offline"},
 	}, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +123,7 @@ func TestCloseOpenActivity(t *testing.T) {
 	if got := st.rowsAsText(t, "SELECT ended_at FROM sound_episode"); strings.Join(got, " ") != ms(s(150)) {
 		t.Errorf("episode ends %v, want at the last host sample", got)
 	}
-	if got := st.rowsAsText(t, "SELECT at || ' ' || detail FROM system_event WHERE kind = 'activity_closed'"); strings.Join(got, "") != ms(s(1000))+" periods 1, episodes 1" {
+	if got := st.rowsAsText(t, "SELECT at || ' ' || detail FROM system_event WHERE kind = 'activity_closed'"); strings.Join(got, "") != ms(s(1000))+" periods 1, episodes 1, outages 1" {
 		t.Errorf("event %v", got)
 	}
 	// With nothing open, nothing changes and nothing is recorded.

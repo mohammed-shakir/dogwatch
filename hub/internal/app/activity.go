@@ -105,6 +105,10 @@ func (a *activity) record(ctx context.Context, cs []engine.Change) {
 			ac.Kind, ac.Sound = store.EpisodeOpened, string(c.Sound)
 		case engine.EpisodeEnded:
 			ac.Kind = store.EpisodeClosed
+		case engine.OutageStarted:
+			ac.Kind, ac.Cause = store.OutageOpened, string(c.Cause)
+		case engine.OutageEnded:
+			ac.Kind = store.OutageClosed
 		}
 		a.pending = append(a.pending, ac)
 	}
@@ -129,6 +133,9 @@ func (a *activity) publish() {
 	v := web.LiveView{On: l.On, State: string(l.State), Room: a.rooms[l.Camera], Since: l.Since}
 	for _, s := range l.Sounds {
 		v.Sounds = append(v.Sounds, web.LiveSound{Sound: string(s.Sound), Room: a.rooms[s.Camera], Since: s.Since})
+	}
+	for _, c := range l.Down {
+		v.Down = append(v.Down, a.rooms[c])
 	}
 	a.feed.publish(v)
 }
