@@ -238,14 +238,14 @@ func (m *monitor) report(ctx context.Context) web.Health {
 		v := c.Room + " · " + c.Status
 		bad := false
 		if c.Status == "active" {
-			detail, b := cameraDetail(s, now, c.Key)
+			detail, b := cameraDetail(s, now, c.Key, cfg)
 			v, bad = joinNonEmpty(v, detail), b
 		}
 		row(&h.Cameras, c.Name+" ("+c.Key+")", v, bad)
 	}
 	for _, name := range frigateCameras(cfg) {
 		if !known[name] {
-			detail, _ := cameraDetail(s, now, name)
+			detail, _ := cameraDetail(s, now, name, cfg)
 			row(&h.Cameras, name, joinNonEmpty("in Frigate, not in the registry", detail), true)
 		}
 	}
@@ -292,19 +292,27 @@ func (m *monitor) report(ctx context.Context) web.Health {
 }
 
 // cameraDetail is Frigate's view of one camera: its roles' statuses and its
-// frame rates. It is bad unless every role it reports is online.
-func cameraDetail(s ingest.State, now time.Time, name string) (string, bool) {
+// frame rates. It is bad unless every role it reports is online. Where the
+// detect input also records, Frigate's record status means nothing: the
+// camera records while detect runs.
+func cameraDetail(s ingest.State, now time.Time, name string, cfg *frigate.Config) (string, bool) {
 	var parts []string
-	bad := len(s.Cameras[name]) == 0
+	shared := cfg != nil && cfg.Cameras[name].RecordsWithDetect()
 	roles := make([]string, 0, len(s.Cameras[name]))
 	for role := range s.Cameras[name] {
-		roles = append(roles, role)
+		if !shared || role != "record" {
+			roles = append(roles, role)
+		}
 	}
+	bad := len(roles) == 0
 	sort.Strings(roles)
 	for _, role := range roles {
 		v := s.Cameras[name][role]
 		parts = append(parts, role+" "+v)
 		bad = bad || v != "online"
+	}
+	if shared && len(roles) > 0 {
+		parts = append(parts, "records with detect")
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "no status from Frigate")

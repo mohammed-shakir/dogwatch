@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,9 @@ type Config struct {
 }
 
 type CameraConfig struct {
+	FFmpeg struct {
+		Inputs []Input `json:"inputs"`
+	} `json:"ffmpeg"`
 	Audio struct {
 		Enabled bool     `json:"enabled"`
 		Listen  []string `json:"listen"`
@@ -61,6 +65,28 @@ func (c *Client) Config(ctx context.Context) (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// Listens reports whether the camera has audio detection and an input for it.
+func (c CameraConfig) Listens() bool {
+	return c.Audio.Enabled && slices.ContainsFunc(c.FFmpeg.Inputs, func(in Input) bool { return slices.Contains(in.Roles, "audio") })
+}
+
+// Input is one of a camera's ffmpeg inputs.
+type Input struct {
+	Roles []string `json:"roles"`
+}
+
+// RecordsWithDetect reports whether one input has both the detect and the
+// record role. Frigate 0.18.3 then sends record online only for a separate
+// record input, so the record status it reports means nothing.
+func (c CameraConfig) RecordsWithDetect() bool {
+	for _, in := range c.FFmpeg.Inputs {
+		if slices.Contains(in.Roles, "detect") && slices.Contains(in.Roles, "record") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) get(ctx context.Context, path string, v any) error {

@@ -94,6 +94,8 @@ type monitoring struct {
 	problem   string    // why it hasn't happened yet, as a sentence
 	resumed   bool      // a turn-on the hub carries on after a restart; it never gives up
 	watchedAt time.Time // when go2rtc's streams were last read while off
+	onAt      time.Time // when monitoring was confirmed on
+	hearing   bool      // the session's cameras that should hear have been checked
 }
 
 func newMonitoring(st *store.Store, fr frigateSwitch, eng engineSwitch, notify func(push.Message), feed *liveFeed) *monitoring {
@@ -257,7 +259,7 @@ func (m *monitoring) failed(what string, err error) error {
 
 func (m *monitoring) switchTo(on bool, now time.Time, by int64, deadline time.Time) {
 	m.on, m.confirmed, m.by, m.deadline = on, false, by, deadline
-	m.sentAt, m.late, m.problem, m.resumed = time.Time{}, false, "", false
+	m.sentAt, m.late, m.problem, m.resumed, m.hearing = time.Time{}, false, "", false, false
 }
 
 func (m *monitoring) check(ctx context.Context) {
@@ -293,6 +295,7 @@ func (m *monitoring) checkOn(ctx context.Context, now time.Time, s ingest.State)
 			m.problem = "Frigate turned its cameras off. The hub is turning them back on."
 			m.resend(now, "none")
 		}
+		m.checkHearing(ctx, now, s)
 		return
 	}
 	var reporting, missing []store.Camera
@@ -334,7 +337,7 @@ func (m *monitoring) turnedOn(ctx context.Context, now time.Time, reporting, mis
 	if err := m.st.ConfirmMonitoring(ctx, m.session, now, cameraIDs(reporting)); err != nil {
 		slog.Error("recording the session's start failed", "err", err)
 	}
-	m.confirmed, m.problem = true, ""
+	m.confirmed, m.problem, m.onAt = true, "", now
 	m.eng.begin(ctx, now, m.session, cameraKeys(active(m.cameras)), cameraKeys(missing))
 	var text string
 	switch {
@@ -349,6 +352,37 @@ func (m *monitoring) turnedOn(ctx context.Context, now time.Time, reporting, mis
 	if text != "" {
 		m.notify(notice(text))
 	}
+}
+
+// checkHearing tells both phones, once a session, of cameras that should
+// hear but whose audio detection hasn't started by hearWithin after
+// monitoring came on. Frigate 0.18.3 without the carried fix never starts it
+// for a camera turned on after Frigate started. A camera without a picture
+// was told already.
+func (m *monitoring) checkHearing(ctx context.Context, now time.Time, s ingest.State) {
+	if m.hearing || now.Sub(m.onAt) < hearWithin {
+		return
+	}
+	m.hearing = true
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cfg, err := m.fr.Config(ctx)
+	if err != nil {
+		return
+	}
+	var deaf []store.Camera
+	for _, c := range active(m.cameras) {
+		roles := s.Cameras[c.Key]
+		if cfg.Cameras[c.Key].Listens() && roles["detect"] == "online" && roles["audio"] != "online" {
+			deaf = append(deaf, c)
+		}
+	}
+	if len(deaf) == 0 {
+		return
+	}
+	text := "Monitoring is on, but the hub can't hear " + rooms(deaf) + ": Frigate hasn't started listening there."
+	m.event(now, "audio_missing", text)
+	m.notify(notice(text))
 }
 
 // failedOn ends a request Frigate never carried out, and makes sure the
@@ -381,24 +415,28 @@ func (m *monitoring) checkOff(ctx context.Context, now time.Time, s ingest.State
 	}
 	slices.Sort(running)
 	if m.confirmed {
-		var drift string
+		// Off is sent again at once whatever left it, but only a camera
+		// that reported anything but disabled, or a connected stream, is
+		// drift. Frigate 0.18.3 announces no profile as it starts, before
+		// it applies its saved one: that alone is a plain event.
+		kind, detail := "monitoring_drift", ""
 		switch {
-		case up && (s.Profile != "" && s.Profile != "off" || len(running) > 0):
-			// Something turned cameras on, such as Frigate starting
-			// without its saved profile.
-			drift = fmt.Sprintf("profile %q, %d cameras running", s.Profile, len(running))
+		case up && len(reporting(s)) > 0:
+			detail = fmt.Sprintf("profile %q, %d cameras running", s.Profile, len(reporting(s)))
+		case up && s.Profile != "" && s.Profile != "off":
+			kind, detail = "profile_reapplied", fmt.Sprintf("Frigate announced profile %q with every camera off", s.Profile)
 		case now.Sub(m.watchedAt) >= watchEvery:
 			// Or something reads a camera's stream. A read Frigate doesn't
 			// answer changes nothing: it may be stopped.
 			m.watchedAt = now
 			if connected, _ := m.streams(ctx); len(connected) > 0 {
-				drift = fmt.Sprintf("%d streams connected", len(connected))
+				detail = fmt.Sprintf("%d streams connected", len(connected))
 			}
 		}
-		if drift == "" {
+		if detail == "" {
 			return
 		}
-		m.event(now, "monitoring_drift", drift)
+		m.event(now, kind, detail)
 		m.switchTo(false, now, 0, now.Add(switchWithin))
 	}
 	// After the hub or Frigate (re)connects, a running camera may not have
@@ -442,6 +480,23 @@ func (m *monitoring) checkOff(ctx context.Context, now time.Time, s ingest.State
 	} else {
 		m.notify(notice("Monitoring is off, but a camera may be on. " + m.problem + " The hub keeps trying."))
 	}
+}
+
+// reporting names the cameras with any role that reports anything but
+// disabled. Frigate's statuses aren't retained, and the hub forgets them
+// when Frigate goes, so each was sent by the Frigate running now.
+func reporting(s ingest.State) []string {
+	var out []string
+	for name, roles := range s.Cameras {
+		for _, v := range roles {
+			if v != "disabled" && v != "" {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (m *monitoring) turnedOff(ctx context.Context, now time.Time) {

@@ -274,3 +274,36 @@ func TestConfigWarnings(t *testing.T) {
 		t.Errorf("without a config: %q", got)
 	}
 }
+
+// Where the detect input also records, Frigate's record status means
+// nothing: the camera records with detect. The audio status shows.
+func TestHealthRecordsWithDetect(t *testing.T) {
+	cfg := `{"profiles":{"off":{"friendly_name":"Off"}},"cameras":{
+		"cam1":{"ffmpeg":{"inputs":[{"roles":["detect","record","audio"]}]},"audio":{"enabled":true,"listen":["bark"]},"profiles":{"off":{"enabled":false}}},
+		"cam4":{"ffmpeg":{"inputs":[{"roles":["detect","audio"]},{"roles":["record"]}]},"audio":{"enabled":true,"listen":["bark"]},"profiles":{"off":{"enabled":false}}},
+		"cam3":{"ffmpeg":{"inputs":[{"roles":["detect","record"]}]},"profiles":{"off":{"enabled":false}}}}}`
+	fr, _ := fakeFrigate(t, cfg)
+	h := newMonitorHarness(t, fr)
+	ctx := context.Background()
+	h.state = ingest.State{Broker: true, BrokerSince: t0, Frigate: "online", FrigateSince: t0, Profile: "none",
+		Cameras: map[string]map[string]string{
+			"cam1": {"detect": "online", "record": "disabled", "audio": "online"},
+			"cam4": {"detect": "online", "record": "disabled", "audio": "online"},
+			"cam3": {"record": "disabled"},
+		},
+	}
+	h.run0(ctx)
+	cams := rowsByLabel(h.report(ctx).Cameras)
+	for label, want := range map[string]struct {
+		value string
+		bad   bool
+	}{
+		"Name cam1 (cam1)": {"Room cam1 · active: audio online, detect online, records with detect", false},
+		"cam4":             {"in Frigate, not in the registry: audio online, detect online, record disabled", true},
+		"Name cam3 (cam3)": {"Room cam3 · active: no status from Frigate", true},
+	} {
+		if got := cams[label]; got.Value != want.value || got.Bad != want.bad {
+			t.Errorf("%s: %+v, want %q bad=%v", label, got, want.value, want.bad)
+		}
+	}
+}

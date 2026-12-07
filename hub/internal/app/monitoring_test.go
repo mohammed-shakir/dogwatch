@@ -711,3 +711,77 @@ func TestSwitchResumes(t *testing.T) {
 		})
 	})
 }
+
+// Frigate 0.18.3 announces no profile as it starts, before it applies its
+// saved one: off goes out again at once, recorded as a plain event, not as
+// drift. A camera that reports anything but disabled is drift.
+func TestDriftOnlyWhenACameraRuns(t *testing.T) {
+	t.Run("a start that announces no profile", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1")
+			s.fr.obeys("cam1")
+			s.start()
+			defer s.stop()
+			s.wait(20 * time.Second)
+			s.fr.set(func(st *ingest.State) { running(st, "none", "disabled", "cam1") })
+			s.wait(time.Second)
+			s.wait(20 * time.Second)
+			s.checkState("off")
+			s.check("commands", s.fr.commands(), []string{"21s off"})
+			s.check("drift", queryDir(t, s.dir, "SELECT detail FROM system_event WHERE kind = 'monitoring_drift'"), nil)
+			s.check("events", queryDir(t, s.dir, "SELECT detail FROM system_event WHERE kind = 'profile_reapplied'"),
+				[]string{`Frigate announced profile "none" with every camera off`})
+			s.check("notices", s.notices(), nil)
+		})
+	})
+	t.Run("a camera hears", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newSwitchTest(t, "cam1")
+			s.fr.obeys("cam1")
+			s.start()
+			defer s.stop()
+			s.wait(20 * time.Second)
+			s.fr.set(func(st *ingest.State) {
+				running(st, "none", "disabled", "cam1")
+				st.Cameras["cam1"]["audio"] = "online"
+			})
+			s.wait(time.Second)
+			s.check("drift", queryDir(t, s.dir, "SELECT detail FROM system_event WHERE kind = 'monitoring_drift'"),
+				[]string{`profile "none", 1 cameras running`})
+			s.check("events", queryDir(t, s.dir, "SELECT detail FROM system_event WHERE kind = 'profile_reapplied'"), nil)
+		})
+	})
+}
+
+// A camera with an audio input whose audio detection hasn't started 15 s
+// after monitoring came on is told, once; one that hears isn't.
+func TestTurnOnChecksHearing(t *testing.T) {
+	listening := func(s *switchTest, cams ...string) {
+		for _, c := range cams {
+			cc := s.fr.cfg.Cameras[c]
+			cc.Audio.Enabled = true
+			cc.FFmpeg.Inputs = []frigate.Input{{Roles: []string{"detect", "record", "audio"}}}
+			s.fr.cfg.Cameras[c] = cc
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitchTest(t, "cam1", "cam2", "cam3")
+		listening(s, "cam1", "cam2")
+		s.fr.obeys("cam1", "cam2", "cam3")
+		s.start()
+		defer s.stop()
+		if err := s.request(true); err != nil {
+			t.Fatal(err)
+		}
+		s.wait(5 * time.Second)
+		s.fr.set(func(st *ingest.State) { st.Cameras["cam2"]["audio"] = "online" })
+		s.wait(30 * time.Second)
+		want := []string{"3s Monitoring is on. Alice turned it on.",
+			"18s Monitoring is on, but the hub can't hear Room cam1: Frigate hasn't started listening there."}
+		s.check("notices", s.notices(), want)
+		s.check("events", queryDir(t, s.dir, "SELECT format('%s %s', "+secCol("at")+", detail) FROM system_event WHERE kind = 'audio_missing'"), want[1:2])
+		s.fr.set(func(st *ingest.State) { st.Cameras["cam1"]["audio"] = "online" })
+		s.wait(time.Minute)
+		s.check("notices once", s.notices(), want)
+	})
+}
