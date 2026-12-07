@@ -101,13 +101,13 @@ Besides the existing dynamic DNS updates, only encrypted push messages, certific
 
 Frigate does the video and detection work, and one small Go service, the hub, does everything specific to this project.
 
-| Component                                                         | Job                                                                         | Origin                    |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------- |
-| [Frigate](https://docs.frigate.video/) 0.18, with built-in go2rtc | Camera streams, dog and bark detection, zones, event clips, 3-day retention | Open source               |
-| Mosquitto                                                         | Message bus between Frigate and the hub                                     | Open source               |
-| Hub                                                               | Activity engine, alert rules, stats, push, logins, pages, health checks     | Custom, Go                |
-| Caddy                                                             | HTTPS and certificate renewal; passes everything to the hub                 | Open source               |
-| Web app                                                           | Four screens: Live, Events, Timeline and stats, Settings                    | Custom, served by the hub |
+| Component                                                                                                                        | Job                                                                         | Origin                    |
+| -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------- |
+| [Frigate](https://docs.frigate.video/) 0.18, with built-in go2rtc and one upstream audio fix carried until a release includes it | Camera streams, dog and bark detection, zones, event clips, 3-day retention | Open source               |
+| Mosquitto                                                                                                                        | Message bus between Frigate and the hub                                     | Open source               |
+| Hub                                                                                                                              | Activity engine, alert rules, stats, push, logins, pages, health checks     | Custom, Go                |
+| Caddy                                                                                                                            | HTTPS and certificate renewal; passes everything to the hub                 | Open source               |
+| Web app                                                                                                                          | Four screens: Live, Events, Timeline and stats, Settings                    | Custom, served by the hub |
 
 ### The hub
 
@@ -131,7 +131,7 @@ The hub is one process with four parts: ingest, engine, store, and web. The engi
 ### Key flows
 
 - **Live view:** the phone reaches Caddy over the VPN, the hub checks the session and passes the stream through from Frigate. It refuses streams while monitoring is off and closes open ones when it turns off. Video is H.264, never transcoded, played with the MSE player on the HTTPS port. iPhones need iOS 17.1 or later.
-- **Alert:** Frigate hears a bark, the hub applies duration and cooldown rules, and an encrypted push goes out. Tapping it opens the event with its snapshot and clip.
+- **Alert:** Frigate hears a bark, the hub applies duration and cooldown rules, and an encrypted push goes out. Each person can mute bark alerts for a while; notices about monitoring itself are never muted. Whines and howls are recorded but don't alert. Tapping it opens the event with its snapshot and clip.
 - **Monitoring off:** the hub switches a Frigate profile that disables all cameras, confirms each one reports disabled and no stream is connected, logs the period as "no data", and notifies both phones. If a camera ever runs while monitoring is off, the hub turns it off again, and after a restart or unlock, monitoring returns to its last state.
 - **Boot:** existing services start on their own, a boot task pushes a restart notice, either user unlocks the container over SSH, and the stack starts. The unlock script sends the unlock notice, because the hub can't tell an unlock from a restart. The container is never opened during boot, so boot can't wait on a passphrase. Its empty mount point is write-protected, so nothing lands on the card unencrypted while it's locked, and containers keep their data only in bind mounts inside it.
 
