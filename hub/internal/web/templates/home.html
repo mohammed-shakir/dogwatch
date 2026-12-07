@@ -2,4 +2,33 @@
 <h1>Live</h1>
 {{template "muted" .Mute}}
 {{template "live" .Live}}
+<section id="player" class="player" hidden>
+  <video class="clip" playsinline hidden></video>
+  <p class="phone-clock" hidden></p>
+  <p class="player-status" role="status" hidden></p>
+  <div class="actions">
+    <button type="button" class="secondary" data-act="sound" hidden>Sound off</button>
+    <button type="button" class="secondary" data-act="stop" hidden>Stop</button>
+    <button type="button" class="secondary" data-act="stats" aria-expanded="false">Stats</button>
+  </div>
+  <dl class="health stats" hidden>
+    <dt>Opened in</dt>
+    <dd data-stat="open"></dd>
+    <dt>Delay</dt>
+    <dd data-stat="delay"></dd>
+    <dt>Stalls</dt>
+    <dd data-stat="stalls"></dd>
+    <dt>Jumps to live</dt>
+    <dd data-stat="jumps"></dd>
+    <dt>Reconnects</dt>
+    <dd data-stat="reconnects"></dd>
+    <dt>Rate</dt>
+    <dd data-stat="rate"></dd>
+    <dt>Watching for</dt>
+    <dd data-stat="watched"></dd>
+    <dt>Buffering</dt>
+    <dd data-stat="streaming"></dd>
+  </dl>
+</section>
+<script src="{{static "live.js"}}" defer></script>
 {{end}}

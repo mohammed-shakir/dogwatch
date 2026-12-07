@@ -296,10 +296,11 @@ func (m *monitoring) check(ctx context.Context) {
 	case !m.confirmed:
 		state = monitoringTurningOff
 	}
-	// Only the session's cameras can be watched, and only while it is on.
+	// Only the session's cameras can be watched, only while it is on, and
+	// only by a hub that plays live video.
 	var watchable []store.Camera
 	var cams []web.LiveCamera
-	if state == monitoringOn {
+	if state == monitoringOn && m.viewers != nil {
 		watchable = active(m.cameras)
 		for _, c := range watchable {
 			cams = append(cams, web.LiveCamera{ID: c.ID, Name: c.Name})

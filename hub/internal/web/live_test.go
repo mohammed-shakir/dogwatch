@@ -48,12 +48,29 @@ func TestLivePage(t *testing.T) {
 			[]string{"Resting", "Living room · since", "Whining", "Hallway · since"}},
 		{LiveView{Monitoring: "on", State: "no_data", Since: since, Down: []string{"Hallway", "Kitchen"}},
 			[]string{"No data", "Not working", "Hallway, Kitchen"}},
+		{LiveView{Monitoring: "on", Cameras: []LiveCamera{{ID: 1, Name: "Hallway camera"}, {ID: 2, Name: "Kitchen camera"}}},
+			[]string{"Watching", `data-monitoring="on"`, `data-camera="1"`, "Hallway camera", `data-camera="2"`, "Kitchen camera",
+				`<video class="clip" playsinline hidden>`, `src="/static/live.`}},
 	} {
 		h := newHarnessWith(t, Config{Password: cheap, Live: newFakeLive(c.view)})
 		h.addUser("alice", "correct horse battery")
 		b := h.browser()
 		h.mustLogin(b, "alice", "correct horse battery", "Phone")
 		expect(t, c.want[0], h.do(b, "GET", "/", nil), 200, c.want...)
+	}
+}
+
+// A camera can be picked only while the hub offers it: while monitoring is on.
+func TestNoCamerasUnlessOffered(t *testing.T) {
+	for _, v := range []LiveView{{Monitoring: "on"}, {Monitoring: "turning_off"}, {Monitoring: "off"}} {
+		h := newHarnessWith(t, Config{Password: cheap, Live: newFakeLive(v)})
+		h.addUser("alice", "correct horse battery")
+		b := h.browser()
+		h.mustLogin(b, "alice", "correct horse battery", "Phone")
+		r := h.do(b, "GET", "/", nil)
+		if strings.Contains(r.body, "data-camera") || !strings.Contains(r.body, `data-monitoring="`+v.Monitoring+`"`) {
+			t.Errorf("%s: %s", v.Monitoring, r.body)
+		}
 	}
 }
 

@@ -27,6 +27,7 @@ if (document.getElementById("live")) {
         const t = document.createElement("template");
         t.innerHTML = html;
         old.replaceWith(t.content);
+        document.dispatchEvent(new CustomEvent("swapped", { detail: id }));
       }
     });
   };

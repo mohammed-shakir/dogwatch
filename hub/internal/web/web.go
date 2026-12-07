@@ -23,7 +23,9 @@ import (
 var templateFiles embed.FS
 
 // No inline script or style anywhere, so the policy needs no exceptions.
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; " +
+// blob: lets the live player attach its MediaSource where the browser has
+// no ManagedMediaSource, such as Chrome on Android.
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; " +
 	"connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 type Config struct {

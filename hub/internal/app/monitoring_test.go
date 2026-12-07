@@ -292,6 +292,9 @@ func TestSwitchOnAndOff(t *testing.T) {
 		s.checkState("turning_on: No picture yet from Room cam1 and Room cam2.")
 		s.wait(2 * time.Second)
 		s.checkState("on")
+		if got := s.feed.Live().Cameras; got != nil {
+			t.Errorf("a hub without live video offers %v", got)
+		}
 		if err := s.request(true); err == nil || err.Error() != "Monitoring is already on." {
 			t.Errorf("on twice: %v", err)
 		}

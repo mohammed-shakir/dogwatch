@@ -1,5 +1,5 @@
 {{define "live" -}}
-<section id="live" class="live" aria-live="polite">
+<section id="live" class="live" aria-live="polite" data-monitoring="{{.Monitoring}}">
   {{- if eq .Monitoring "turning_on"}}
   <p class="state"><strong>Turning on…</strong></p>
   {{- else if eq .Monitoring "turning_off"}}
@@ -21,6 +21,13 @@
   {{- end}}
   {{- with .Problem}}
   <p class="problem">{{.}}</p>
+  {{- end}}
+  {{- with .Cameras}}
+  <div class="actions cameras">
+    {{- range .}}
+    <button type="button" class="secondary" data-camera="{{.ID}}" aria-pressed="false">{{.Name}}</button>
+    {{- end}}
+  </div>
   {{- end}}
   {{- if or (eq .Monitoring "on") (eq .Monitoring "turning_on")}}
   <form method="post" action="/monitoring">

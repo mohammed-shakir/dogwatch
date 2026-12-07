@@ -33,6 +33,11 @@
   box-sizing: border-box;
 }
 
+/* Hidden stays hidden, even on elements a class gives a display. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -240,4 +245,32 @@ button.secondary {
   width: 100%;
   border-radius: 0.5rem;
   background: #000;
+}
+
+.cameras {
+  margin: 0 0 1rem;
+}
+
+.cameras button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.player {
+  margin: 0 0 1.5rem;
+}
+
+.player video {
+  aspect-ratio: 16 / 9;
+}
+
+.player p,
+.player .actions {
+  margin: 0.5rem 0;
+}
+
+.phone-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.4rem;
+  font-weight: 600;
 }
