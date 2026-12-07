@@ -18,6 +18,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 
+	"dogwatch/hub/internal/engine"
 	"dogwatch/hub/internal/frigate"
 	"dogwatch/hub/internal/store"
 )
@@ -41,6 +42,9 @@ type Options struct {
 	Retry time.Duration // zero: 5 s
 	// Called when Frigate reports it is online, so its config can be read again.
 	OnFrigateOnline func()
+	// Where decoded messages go, for the engine; nil: they aren't decoded.
+	// Inputs that find it full are counted and dropped.
+	Inputs chan<- engine.Input
 }
 
 // State is what the hub knows of the broker and Frigate.
@@ -56,13 +60,17 @@ type State struct {
 	Cameras      map[string]map[string]string // camera → role → online, offline, or disabled
 	Dropped      int64                        // messages dropped since the hub started
 	WriteError   string                       // empty while recording works
+	// Engine inputs dropped since the hub started, because the engine fell behind.
+	InputsDropped int64
 }
 
 type Ingest struct {
-	o       Options
-	in      chan received
-	dropped atomic.Int64
-	sorter  atomic.Pointer[frigate.Sorter]
+	o          Options
+	in         chan received
+	dropped    atomic.Int64
+	sorter     atomic.Pointer[frigate.Sorter]
+	dec        Decoder // used only by loop
+	inputsLost atomic.Int64
 
 	mu      sync.Mutex
 	state   State
@@ -120,6 +128,7 @@ func (in *Ingest) State() State {
 		s.Cameras[c] = maps.Clone(roles)
 	}
 	s.Dropped = in.dropped.Load()
+	s.InputsDropped = in.inputsLost.Load()
 	return s
 }
 
@@ -266,6 +275,15 @@ func (in *Ingest) loop(ctx context.Context) {
 
 func (in *Ingest) handle(r received, b *batch) {
 	t := in.sorter.Load().Sort(r.topic, r.payload)
+	if in.o.Inputs != nil {
+		for _, x := range in.dec.Decode(r.at, t, r.retained, r.payload) {
+			select {
+			case in.o.Inputs <- x:
+			default:
+				in.inputsLost.Add(1)
+			}
+		}
+	}
 	switch t.Kind {
 	case frigate.Snapshot, frigate.RMS:
 		return
