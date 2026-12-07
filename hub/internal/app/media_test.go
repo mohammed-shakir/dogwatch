@@ -88,7 +88,7 @@ func (c *testClock) set(s float64) {
 
 func newMediaTest(t *testing.T) *mediaTest {
 	st, dir := newActivityStore(t, "cam1")
-	fr := &fakeMedia{clip: []byte("an mp4 of the barking"), latest: []byte("a jpeg")}
+	fr := &fakeMedia{clip: []byte("an mp4 of the barking" + strings.Repeat(".", clipMin)), latest: []byte("a jpeg")}
 	m, err := newMedia(st, fr)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestClipIsFetchedOnce(t *testing.T) {
 	}
 	b, _ := io.ReadAll(f)
 	f.Close()
-	if string(b) != "an mp4 of the barking" {
+	if !slices.Equal(b, mt.fr.clip) {
 		t.Errorf("clip %q", b)
 	}
 	want := []string{filepath.Join("clips", "7-946900810.mp4")}
@@ -215,14 +215,69 @@ func TestClipFetchFails(t *testing.T) {
 	if got := queryDir(t, mt.dir, "SELECT detail FROM system_event WHERE kind = 'clip_failed'"); len(got) != 1 || !strings.Contains(got[0], "episode 7") {
 		t.Errorf("events %q", got)
 	}
+	// A clip too small to hold video fails the same way.
 	mt.fr.clipErr = nil
+	clip := mt.fr.clip
+	mt.fr.clip = clip[:clipMin-1]
 	mt.clock.set(101)
 	if got := mt.m.Clip(ctx, ep); got != web.ClipPreparing {
 		t.Errorf("a minute later: %v", got)
 	}
 	mt.m.wg.Wait()
+	if got := mt.m.Clip(ctx, ep); got != web.ClipFailed || len(mt.files()) != 0 {
+		t.Errorf("a small clip: %v, files %q", got, mt.files())
+	}
+	mt.fr.clip = clip
+	mt.clock.set(162)
+	if got := mt.m.Clip(ctx, ep); got != web.ClipPreparing {
+		t.Errorf("another minute later: %v", got)
+	}
+	mt.m.wg.Wait()
 	if got := mt.m.Clip(ctx, ep); got != web.ClipReady {
 		t.Errorf("then: %v", got)
+	}
+}
+
+// Two clips are fetched at a time; a third waits for one of them.
+func TestClipFetchesTwoAtATime(t *testing.T) {
+	mt := newMediaTest(t)
+	ctx := context.Background()
+	mt.clock.set(100)
+	mt.fr.until = sec(100)
+	mt.fr.release = make(chan struct{})
+	eps := []store.SoundEpisode{episode(1, 10, 20), episode(2, 30, 40), episode(3, 50, 60)}
+	for _, ep := range eps {
+		if got := mt.m.Clip(ctx, ep); got != web.ClipPreparing {
+			t.Errorf("episode %d: %v", ep.ID, got)
+		}
+	}
+	mt.m.mu.Lock()
+	n := len(mt.m.fetching)
+	mt.m.mu.Unlock()
+	if n != 2 {
+		t.Errorf("%d fetches at once", n)
+	}
+	close(mt.fr.release)
+	mt.m.wg.Wait()
+	mt.m.Clip(ctx, eps[2])
+	mt.m.wg.Wait()
+	for _, ep := range eps {
+		if got := mt.m.Clip(ctx, ep); got != web.ClipReady {
+			t.Errorf("episode %d then: %v", ep.ID, got)
+		}
+	}
+}
+
+// Once the hub stops, no fetch starts.
+func TestClipAfterStop(t *testing.T) {
+	mt := newMediaTest(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mt.m.run(ctx)
+	mt.clock.set(100)
+	mt.fr.until = sec(100)
+	if got := mt.m.Clip(context.Background(), episode(1, 10, 20)); got != web.ClipFailed || mt.fr.clips != 0 {
+		t.Errorf("%v, %d fetches", got, mt.fr.clips)
 	}
 }
 

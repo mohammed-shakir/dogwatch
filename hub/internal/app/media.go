@@ -30,6 +30,8 @@ const (
 	clipKeep     = 24 * time.Hour     // after the last view
 	clipCacheMax = 500 << 20
 	clipMax      = 64 << 20 // one clip: over 70 s at 4 Mbit/s, with room to spare
+	clipMin      = 1 << 10  // smaller holds no video
+	clipFetches  = 2        // at a time; each can write clipMax before the cache is trimmed
 	clipWait     = time.Minute
 	clipRetry    = time.Minute
 	snapshotMax  = 4 << 20
@@ -69,6 +71,7 @@ type media struct {
 	mu       sync.Mutex
 	fetching map[int64]bool
 	failed   map[int64]time.Time
+	stopped  bool // run has returned: no more fetches
 }
 
 type snapshotJob struct {
@@ -94,7 +97,12 @@ func newMedia(st *store.Store, fr mediaSource) (*media, error) {
 
 // run takes the snapshots, and sweeps the media at start and hourly.
 func (m *media) run(ctx context.Context) {
-	defer m.wg.Wait()
+	defer func() {
+		m.mu.Lock()
+		m.stopped = true
+		m.mu.Unlock()
+		m.wg.Wait()
+	}()
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	m.sweep()
@@ -264,7 +272,10 @@ func (m *media) Clip(ctx context.Context, ep store.SoundEpisode) web.ClipStatus 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fetching[ep.ID] {
+	switch {
+	case m.stopped:
+		return web.ClipFailed
+	case m.fetching[ep.ID] || len(m.fetching) >= clipFetches:
 		return web.ClipPreparing
 	}
 	m.fetching[ep.ID] = true
@@ -279,7 +290,11 @@ func (m *media) fetch(ep store.SoundEpisode, from, to time.Time) {
 	defer cancel()
 	f, err := os.CreateTemp(m.clips, tempPattern)
 	if err == nil {
-		err = finish(f, m.fr.Clip(ctx, ep.Camera, from.Unix(), to.Unix(), f, clipMax), filepath.Join(m.clips, clipName(ep)))
+		err = m.fr.Clip(ctx, ep.Camera, from.Unix(), to.Unix(), f, clipMax)
+		if err == nil {
+			err = notTooSmall(f)
+		}
+		err = finish(f, err, filepath.Join(m.clips, clipName(ep)))
 	}
 	m.mu.Lock()
 	delete(m.fetching, ep.ID)
@@ -295,6 +310,15 @@ func (m *media) fetch(ep store.SoundEpisode, from, to time.Time) {
 		return
 	}
 	m.trim()
+}
+
+// notTooSmall refuses a clip too small to hold any video.
+func notTooSmall(f *os.File) error {
+	fi, err := f.Stat()
+	if err == nil && fi.Size() < clipMin {
+		err = fmt.Errorf("the clip has only %d bytes", fi.Size())
+	}
+	return err
 }
 
 // sweep deletes snapshots and clips past their time, and old temporary files
