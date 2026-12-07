@@ -132,7 +132,7 @@ The hub is one process with four parts: ingest, engine, store, and web. The engi
 
 - **Live view:** the phone reaches Caddy over the VPN, the hub checks the session and passes the stream through from Frigate. It refuses streams while monitoring is off and closes open ones when it turns off. Video is H.264, never transcoded, played with the MSE player on the HTTPS port. iPhones need iOS 17.1 or later.
 - **Alert:** Frigate hears a bark, the hub applies duration and cooldown rules, and an encrypted push goes out. Tapping it opens the event with its snapshot and clip.
-- **Monitoring off:** the hub switches a Frigate profile that disables all cameras, confirms each one reports disabled, logs the period as "no data", and notifies both phones.
+- **Monitoring off:** the hub switches a Frigate profile that disables all cameras, confirms each one reports disabled and no stream is connected, logs the period as "no data", and notifies both phones. If a camera ever runs while monitoring is off, the hub turns it off again, and after a restart or unlock, monitoring returns to its last state.
 - **Boot:** existing services start on their own, a boot task pushes a restart notice, either user unlocks the container over SSH, and the stack starts. The unlock script sends the unlock notice, because the hub can't tell an unlock from a restart. The container is never opened during boot, so boot can't wait on a passphrase. Its empty mount point is write-protected, so nothing lands on the card unencrypted while it's locked, and containers keep their data only in bind mounts inside it.
 
 ### Multi-camera from the start
@@ -359,15 +359,15 @@ Backups are kept on the Pi, inside the encrypted container. Configuration templa
 
 Both users can operate the system. The storage passphrase and a one-page quick card live in a shared password-manager entry. Each phone has an SSH app whose key can only unlock and restart.
 
-| Situation                   | Response                                                                                                                          |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Pi restarted                | Unlock over SSH, then confirm the cameras and the health page                                                                     |
-| Camera offline              | Power-cycle it. If it recurs, apply the nightly restart or smart plug decided in the prototype.                                   |
-| Phone lost                  | Revoke its VPN profile and app sessions, remove its push address, and change that person's password                               |
-| Card failure                | Reinstall the Pi on a new card, set up the existing services again, recreate the container, and rebuild from the repository       |
-| Pi stolen                   | Rebuild with new VPN keys for every device, change the Wi-Fi password, and replace the DNS token, certificate, and push keys      |
-| Moving home or a new router | Re-create the reservations, block rule, port forward, and local DNS name, then repeat the privacy checks                          |
-| Shutting the system down    | Destroy the container key, factory-reset the cameras, and remove the cameras from the Tapo account, and delete the app's DNS name |
+| Situation                   | Response                                                                                                                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pi restarted                | Unlock over SSH, then confirm the cameras and the health page                                                                                                                                            |
+| Camera offline              | Both phones are told after 2 minutes without a picture while monitoring is on, and again when it's back. Power-cycle it. If it recurs, apply the nightly restart or smart plug decided in the prototype. |
+| Phone lost                  | Revoke its VPN profile and app sessions, remove its push address, and change that person's password                                                                                                      |
+| Card failure                | Reinstall the Pi on a new card, set up the existing services again, recreate the container, and rebuild from the repository                                                                              |
+| Pi stolen                   | Rebuild with new VPN keys for every device, change the Wi-Fi password, and replace the DNS token, certificate, and push keys                                                                             |
+| Moving home or a new router | Re-create the reservations, block rule, port forward, and local DNS name, then repeat the privacy checks                                                                                                 |
+| Shutting the system down    | Destroy the container key, factory-reset the cameras, and remove the cameras from the Tapo account, and delete the app's DNS name                                                                        |
 
 The only recurring cost is electricity, about 100 kWh a year by estimate. Each camera typically draws 2.5 W.
 
