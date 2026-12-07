@@ -25,6 +25,13 @@ var settingDefs = []settingDef{
 	{"db_max_mb", 1024, 16, 16384, "MB"},
 	{"backup_nights", 3, 1, 30, "nights"},
 	{"disk_warn_pct", 80, 50, 99, "%"},
+
+	// The engine's thresholds. All are first guesses, to tune with the real
+	// camera.
+	{"rest_after_s", 180, 10, 3600, "s"}, // still this long while visible: resting
+	{"wake_after_s", 30, 1, 600, "s"},    // moving this long while resting: active again
+	{"hidden_after_s", 30, 1, 600, "s"},  // seen on no camera this long: not visible
+	{"sound_gap_s", 10, 1, 300, "s"},     // no detection this long ends a sound episode
 }
 
 func lookupSetting(key string) (settingDef, bool) {

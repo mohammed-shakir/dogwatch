@@ -14,7 +14,8 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]int64{"raw_keep_days": 30, "raw_max_mb": 2048, "detail_keep_days": 90,
-		"db_max_mb": 1024, "backup_nights": 3, "disk_warn_pct": 80} {
+		"db_max_mb": 1024, "backup_nights": 3, "disk_warn_pct": 80,
+		"rest_after_s": 180, "wake_after_s": 30, "hidden_after_s": 30, "sound_gap_s": 10} {
 		if got := set.Get(key); got != want {
 			t.Errorf("default %s = %d, want %d", key, got, want)
 		}
