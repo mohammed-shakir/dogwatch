@@ -42,16 +42,22 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
 }
 
+/* On iOS 26 a Home Screen app blurs the top of the page unless a sticky or
+   fixed box with a solid background covers the top edge. */
 .bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1rem 1rem 0.75rem;
+  padding: calc(1rem + env(safe-area-inset-top)) 1rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
 
