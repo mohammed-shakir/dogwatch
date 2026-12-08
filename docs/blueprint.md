@@ -334,7 +334,7 @@ What runs by itself:
 
 | When                             | Task                                                                                                                                                     |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Monthly                          | Install Pi OS security updates, reboot at a convenient time, then unlock                                                                                 |
+| Monthly                          | Install Pi OS updates, holding back a kernel, bootloader, or network package younger than two weeks; reboot at a convenient time, then unlock            |
 | Monthly                          | Glance at the health page: free space, temperature, camera drop-outs, last backup                                                                        |
 | Monthly                          | Wipe the lenses, and check adhesive and cables                                                                                                           |
 | Quarterly                        | Upgrade Frigate, Caddy, and Mosquitto deliberately, one at a time. After a Frigate upgrade, check that its container layer on the card holds nothing new |
@@ -350,7 +350,7 @@ A quick test of the camera block: open the Tapo app on mobile data, and the came
 
 Update policy:
 
-- **Pinned versions:** nothing updates itself. For Frigate, wait for the first point release of a new version. Docker's packages and netfilter-persistent are held, so routine updates can't restart Docker or wipe its firewall rules, and netfilter-persistent's save command is never run while Docker runs.
+- **Pinned versions:** nothing in the stack updates itself; the Pi's own Debian security updates still install each morning, under a write cap. For Frigate, wait for the first point release of a new version. Docker's packages and netfilter-persistent are held, so routine updates can't restart Docker or wipe its firewall rules, and netfilter-persistent's save command is never run while Docker runs.
 - **Upgrade routine:** read the release notes, back up, upgrade, run the replay tests, then spot-check live view and one alert.
 - **Camera firmware:** update rarely and deliberately, but apply important security updates. Do one camera first and repeat the acceptance test.
 - **Phones:** re-test push and the installed app after each major iOS or Android update.
