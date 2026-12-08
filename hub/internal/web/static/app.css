@@ -46,8 +46,8 @@ body {
     env(safe-area-inset-left);
 }
 
-/* On iOS 26 a Home Screen app blurs the top of the page unless a sticky or
-   fixed box with a solid background covers the top edge. */
+/* A Home Screen app on iOS blurs the page down to about 36px below the status
+   bar (WebKit bug 301994), so the header's text starts below that. */
 .bar {
   position: sticky;
   top: 0;
@@ -57,7 +57,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: calc(1rem + env(safe-area-inset-top)) 1rem 0.75rem;
+  padding: calc(2rem + env(safe-area-inset-top)) 1rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
 
