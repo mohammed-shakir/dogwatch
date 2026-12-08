@@ -42,22 +42,16 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
-/* A Home Screen app on iOS blurs the page down to about 36px below the status
-   bar (WebKit bug 301994), so the header's text starts below that. */
 .bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: calc(2rem + env(safe-area-inset-top)) 1rem 0.75rem;
+  padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--line);
 }
 
