@@ -23,6 +23,7 @@ if (player) {
   let retries = 0;
   let retryTimer = 0;
   let ticker = 0;
+  let watcher = 0;
   let s = fresh(0);
   const opens = []; // seconds from a tap to the first frame
 
@@ -34,8 +35,15 @@ if (player) {
       delay: 0,
       maxDelay: 0,
       stalls: 0,
-      stallAt: 0,
+      stallAt: 0, // when the picture stopped; 0 while it moves
       stalledMs: 0,
+      movedAt: 0, // when currentTime last moved
+      movedTo: 0,
+      dataAt: 0, // when the last bytes arrived
+      trimAt: 0, // when the last remove started
+      ahead: 0, // buffered ahead of playback when the last stall began
+      dataGap: 0, // the longest wait for bytes during the last stall
+      last: "", // the last stall, for the stats
       jumps: 0,
       reconnects: 0,
       bytes: 0,
@@ -120,6 +128,7 @@ if (player) {
     video.hidden = soundButton.hidden = stopButton.hidden = false;
     if (!ticker) {
       ticker = setInterval(tick, 1000);
+      watcher = setInterval(watch, 100);
     }
     const seen = () => {
       if (run !== r) {
@@ -192,6 +201,11 @@ if (player) {
         if (done || run !== r) {
           break;
         }
+        const now = performance.now();
+        if (s.stallAt && s.dataAt) {
+          s.dataGap = Math.max(s.dataGap, now - s.dataAt);
+        }
+        s.dataAt = now;
         s.bytes += value.byteLength;
         r.queue.push(value);
         pump(r);
@@ -264,6 +278,7 @@ if (player) {
       return false;
     }
     r.sb.remove(b.start(0), to);
+    s.trimAt = performance.now();
     return true;
   }
 
@@ -343,7 +358,8 @@ if (player) {
     retryTimer = 0;
     disconnect();
     clearInterval(ticker);
-    ticker = 0;
+    clearInterval(watcher);
+    ticker = watcher = 0;
     if (s.firstAt && !s.stoppedAt) {
       s.stoppedAt = performance.now();
     }
@@ -427,18 +443,47 @@ if (player) {
     mark();
   });
 
-  video.addEventListener("waiting", () => {
-    if (run?.shown && !video.seeking && !s.stallAt) {
+  // A stall is the picture standing still while it should play: currentTime
+  // not moving for stallAfter ms, after the first frame and not paused or
+  // seeking. Safari doesn't always fire waiting for one, so the time decides.
+  const stallAfter = 300;
+  function watch() {
+    const now = performance.now();
+    if (!run?.shown || video.paused || video.seeking) {
+      s.movedAt = now;
+      s.movedTo = video.currentTime;
+      return;
+    }
+    if (video.currentTime !== s.movedTo) {
+      if (s.stallAt) {
+        stallEnded(now);
+      }
+      s.movedAt = now;
+      s.movedTo = video.currentTime;
+    } else if (!s.stallAt && now - s.movedAt >= stallAfter) {
       s.stalls++;
-      s.stallAt = performance.now();
+      s.stallAt = s.movedAt;
+      const b = run.sb?.buffered;
+      s.ahead = b?.length ? b.end(b.length - 1) - video.currentTime : 0;
+      s.dataGap = s.dataAt ? now - s.dataAt : 0;
     }
-  });
-  video.addEventListener("playing", () => {
-    if (s.stallAt) {
-      s.stalledMs += performance.now() - s.stallAt;
-      s.stallAt = 0;
-    }
-  });
+  }
+
+  // Says when the stall came, how much was buffered ahead, how long bytes
+  // took to come, and how long before it the buffer was last trimmed: a
+  // long data gap with little ahead means the stream came late.
+  function stallEnded(now) {
+    const sec = (ms) => (ms / 1000).toFixed(1);
+    s.dataGap = Math.max(s.dataGap, now - s.dataAt);
+    s.last =
+      `last at ${sec(s.stallAt - s.firstAt)} s for ${sec(now - s.stallAt)} s: ` +
+      `${s.ahead.toFixed(1)} s ahead, no data for ${sec(s.dataGap)} s, ` +
+      (s.trimAt
+        ? `trimmed ${sec(s.stallAt - s.trimAt)} s before`
+        : "not trimmed");
+    s.stalledMs += now - s.stallAt;
+    s.stallAt = 0;
+  }
   video.addEventListener("error", () => {
     if (run && video.error) {
       lost(run);
@@ -499,7 +544,8 @@ if (player) {
     out.delay.textContent = s.firstAt
       ? `${s.delay.toFixed(1)} s now, ${s.maxDelay.toFixed(1)} s at most`
       : "–";
-    out.stalls.textContent = `${s.stalls}, ${sec(stalled)} in all`;
+    out.stalls.textContent =
+      `${s.stalls}, ${sec(stalled)} in all` + (s.last ? `; ${s.last}` : "");
     out.jumps.textContent = String(s.jumps);
     out.reconnects.textContent = String(s.reconnects);
     out.rate.textContent = run ? `${Math.round(s.rate)} kbit/s` : "–";
