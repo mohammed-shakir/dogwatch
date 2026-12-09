@@ -39,6 +39,7 @@ type monitor struct {
 	site  Site
 	now   func() time.Time
 	host  host
+	rec   *continuousWatch
 
 	mu      sync.Mutex
 	reading hostReading
@@ -50,7 +51,8 @@ type monitor struct {
 }
 
 func newMonitor(st *store.Store, state func() ingest.State, watch *frigateWatch, site Site) *monitor {
-	return &monitor{st: st, state: state, watch: watch, site: site, now: time.Now, host: host{proc: "/proc", sys: "/sys"}}
+	return &monitor{st: st, state: state, watch: watch, site: site, now: time.Now, host: host{proc: "/proc", sys: "/sys"},
+		rec: &continuousWatch{st: st}}
 }
 
 // run reads the host at once, so the page has figures and the first sample
@@ -95,6 +97,8 @@ func (m *monitor) tick(ctx context.Context) {
 	}
 	m.failing = err != nil
 	m.mu.Unlock()
+	_, cfg, _, _ := m.watch.snapshot()
+	m.rec.check(ctx, now, cfg)
 
 	if m.state != nil {
 		s := m.state()
@@ -179,6 +183,9 @@ func (m *monitor) report(ctx context.Context) web.Health {
 	}
 	cams, cfg, cfgAt, cfgErr := m.watch.snapshot()
 	h.Warnings = configWarnings(cams, cfg)
+	if w := m.rec.warning(now); w != "" {
+		h.Warnings = append(h.Warnings, w)
+	}
 
 	// Services.
 	row := func(rows *[]web.HealthRow, label, value string, bad bool) {

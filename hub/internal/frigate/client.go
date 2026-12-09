@@ -52,7 +52,13 @@ type CameraConfig struct {
 	MQTT struct {
 		Enabled bool `json:"enabled"`
 	} `json:"mqtt"`
-	Zones map[string]json.RawMessage `json:"zones"`
+	Zones  map[string]json.RawMessage `json:"zones"`
+	Record struct {
+		Enabled    bool `json:"enabled"`
+		Continuous struct {
+			Days float64 `json:"days"`
+		} `json:"continuous"`
+	} `json:"record"`
 	// Only the fields each profile sets.
 	Profiles map[string]struct {
 		Enabled *bool `json:"enabled"`
@@ -70,6 +76,12 @@ func (c *Client) Config(ctx context.Context) (*Config, error) {
 // Listens reports whether the camera has audio detection and an input for it.
 func (c CameraConfig) Listens() bool {
 	return c.Audio.Enabled && slices.ContainsFunc(c.FFmpeg.Inputs, func(in Input) bool { return slices.Contains(in.Roles, "audio") })
+}
+
+// RecordsContinuously reports whether the camera keeps every recording
+// segment, not only those with motion or an event.
+func (c CameraConfig) RecordsContinuously() bool {
+	return c.Record.Enabled && c.Record.Continuous.Days > 0
 }
 
 // Input is one of a camera's ffmpeg inputs.

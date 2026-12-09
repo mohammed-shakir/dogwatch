@@ -81,6 +81,7 @@ func Serve(ctx context.Context, ln net.Listener, st *store.Store, c Config) erro
 		state = watch.in.State
 	}
 	mon := newMonitor(st, state, watch, c.Site)
+	mon.rec.notify = notes.send
 	background.Go(func() { mon.run(jobsCtx) })
 	cfg.Health, cfg.Live = mon.report, act.feed
 	defer func() {

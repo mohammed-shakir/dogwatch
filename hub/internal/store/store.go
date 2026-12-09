@@ -89,6 +89,25 @@ func (s *Store) AddSystemEvent(ctx context.Context, at time.Time, kind, detail s
 	return addEvent(ctx, s.w, at, 0, kind, detail)
 }
 
+// LastSystemEvent returns the time and kind of the newest operational event
+// of one of the kinds; ok is false when there is none.
+func (s *Store) LastSystemEvent(ctx context.Context, kinds ...string) (at time.Time, kind string, ok bool, err error) {
+	args := make([]any, len(kinds))
+	for i, k := range kinds {
+		args[i] = k
+	}
+	q := "SELECT at, kind FROM system_event WHERE kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ") ORDER BY at DESC, id DESC LIMIT 1"
+	var ms int64
+	err = s.r.QueryRowContext(ctx, q, args...).Scan(&ms, &kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, "", false, nil
+	}
+	if err != nil {
+		return time.Time{}, "", false, err
+	}
+	return time.UnixMilli(ms), kind, true, nil
+}
+
 // restrict makes files readable by the hub's user only. SQLite creates a
 // database's -wal and -shm files with the database file's mode.
 func restrict(paths ...string) error {

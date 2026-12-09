@@ -41,6 +41,10 @@ var settingDefs = []settingDef{
 	// Both phones hear of a camera without a picture this long while
 	// monitoring is on.
 	{"outage_notice_after_s", 120, 10, 3600, "s"},
+
+	// Both phones are reminded daily once a camera has recorded continuously
+	// this long, the activity check's test window.
+	{"continuous_notice_after_h", 72, 1, 720, "h"},
 }
 
 func lookupSetting(key string) (settingDef, bool) {
