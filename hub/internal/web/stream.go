@@ -99,8 +99,9 @@ func (s *server) liveStream(w http.ResponseWriter, r *http.Request) {
 
 	stop := make(chan struct{})
 	defer close(stop)
+	every := streamCheckEvery // read here, so a test can change it once the handler is done
 	go func() {
-		t := time.NewTicker(streamCheckEvery)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
