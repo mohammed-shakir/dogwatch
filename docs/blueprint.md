@@ -216,7 +216,7 @@ The camera acceptance test is: set up with the vendor account, update firmware, 
 | Storage                   | Daily writes measured. Clips older than 3 days are gone. The size cap deletes oldest first.                                                                                                                                                                |
 | Reliability               | 7 days with no manual intervention. Monitoring available at least 99% of "on" time.                                                                                                                                                                        |
 
-Ground truth for the activity check comes from three days of continuous recording, as an agreed exception under five conditions: only while monitoring is on, local and encrypted, storage watched, automatic deletion, and an alert if it is still enabled after the test window. The same exception applies at M3 on one camera, and at M9 on three cameras at low resolution.
+Ground truth for the activity check comes from three days of continuous recording, as an agreed exception under five conditions: only while monitoring is on, local and encrypted, storage watched, automatic deletion, and an alert if it is still enabled after the test window. The recording uses the camera's sub stream without sound, and once it has run 72 hours, the hub pushes a daily reminder to both phones until it's off. The same exception applies at M3 on one camera, and at M9 on three cameras at low resolution.
 
 Three feeds from one camera triple the processing load but not the Wi-Fi traffic, so three-camera Wi-Fi is confirmed only at M9.
 
