@@ -51,6 +51,13 @@ Safeguards in place:
   never loosen the hook, the denylist, or .gitignore to get a commit
   through; propose such changes to me instead.
 
+## Camera data
+
+- Images, video, and sound from the real cameras are never read, viewed,
+  or sent by Claude Code, including screenshots of Frigate's interface or
+  the app. Only metadata, such as packet counts, codecs, sizes, and
+  scores.
+
 ## Raspberry Pi safety
 
 - The Pi also runs the home's DNS (Pi-hole, Unbound) and VPN (WireGuard).
