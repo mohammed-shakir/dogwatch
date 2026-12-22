@@ -200,7 +200,7 @@ One camera in the living room has to prove every risky assumption before the ful
 6. **Test campaign:** fault injection, privacy checks, then a 7-day soak in normal use.
 7. **Decision:** review, tune, and decide on deferred hardware before the full build.
 
-The camera acceptance test is: set up with the vendor account, update firmware, create the stream login, turn off cloud features, block it at the router, then confirm the stream survives a power cycle, a Wi-Fi restart, and two days blocked.
+The camera acceptance test is: set up with the vendor account, update firmware, create the stream login, turn off cloud features, block it at the router, then confirm the stream survives a power cycle, a Wi-Fi restart, and two days blocked. The first camera passed it in December 2026; the two days blocked were shown by a partial watch and a later check.
 
 | Area                      | Pass when                                                                                                                                                                                                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
